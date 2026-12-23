@@ -1,0 +1,29 @@
+# Swift / macOS
+macos/.build/
+macos/.swiftpm/
+macos/dist/
+*.app/
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local secrets & runtime data
+.env
+*.env.local
+*.db
+*.db-shm
+*.db-wal
+cloud/data/
+
+# OS / Editor
+.DS_Store
+.idea/
+.vscode/
