@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // MARK: - Auth Credentials
@@ -663,8 +664,42 @@ public struct ActivityRecord: Codable, Sendable, Identifiable, Equatable {
 
 // MARK: - Sync Models
 
+public struct SyncCursor: Codable, Sendable, Equatable {
+    public let hasSynced: Bool
+    public let lastSyncedAt: String?
+    public let latestSleepTime: String?
+    public let latestActivityTime: String?
+    public let latestMetricDays: [String: String]
+
+    public init(
+        hasSynced: Bool,
+        lastSyncedAt: String? = nil,
+        latestSleepTime: String? = nil,
+        latestActivityTime: String? = nil,
+        latestMetricDays: [String: String] = [:]
+    ) {
+        self.hasSynced = hasSynced
+        self.lastSyncedAt = lastSyncedAt
+        self.latestSleepTime = latestSleepTime
+        self.latestActivityTime = latestActivityTime
+        self.latestMetricDays = latestMetricDays
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case hasSynced = "has_synced"
+        case lastSyncedAt = "last_synced_at"
+        case latestSleepTime = "latest_sleep_time"
+        case latestActivityTime = "latest_activity_time"
+        case latestMetricDays = "latest_metric_days"
+    }
+}
+
 public struct SyncPayload: Codable, Sendable {
     public let syncedAt: Date
+    public let syncMode: String
+    public let deviceID: String
+    public let lastSyncTime: Int64
+    public let fullSync: Bool
     public let sourceDevice: String
     public let timezone: String
     public let sleepRecords: [SleepRecord]
@@ -676,6 +711,10 @@ public struct SyncPayload: Codable, Sendable {
 
     public init(
         syncedAt: Date,
+        syncMode: String = "full",
+        deviceID: String = "wearbar-macos",
+        lastSyncTime: Int64 = 0,
+        fullSync: Bool = false,
         sourceDevice: String = "macOS-WearBar",
         timezone: String = "Asia/Shanghai",
         sleepRecords: [SleepRecord],
@@ -686,6 +725,10 @@ public struct SyncPayload: Codable, Sendable {
         activities: [ActivityRecord]
     ) {
         self.syncedAt = syncedAt
+        self.syncMode = syncMode
+        self.deviceID = deviceID
+        self.lastSyncTime = lastSyncTime
+        self.fullSync = fullSync
         self.sourceDevice = sourceDevice
         self.timezone = timezone
         self.sleepRecords = sleepRecords
@@ -696,8 +739,21 @@ public struct SyncPayload: Codable, Sendable {
         self.activities = activities
     }
 
+    public var isEmpty: Bool {
+        sleepRecords.isEmpty
+            && dailyMetrics.isEmpty
+            && athleticPerformance == nil
+            && bodySnapshot == nil
+            && personalBests.isEmpty
+            && activities.isEmpty
+    }
+
     enum CodingKeys: String, CodingKey {
         case syncedAt = "synced_at"
+        case syncMode = "sync_mode"
+        case deviceID = "device_id"
+        case lastSyncTime = "last_sync_time"
+        case fullSync = "full_sync"
         case sourceDevice = "source_device"
         case timezone
         case sleepRecords = "sleep_records"
@@ -712,12 +768,20 @@ public struct SyncPayload: Codable, Sendable {
 public struct SyncResult: Codable, Sendable {
     public let ok: Bool
     public let syncedAt: String
+    public let syncMode: String?
+    public let skipped: Bool?
+    public let newSyncTime: Int64?
     public let counts: [String: Int]
+    public let appliedCounts: [String: Int]?
 
     enum CodingKeys: String, CodingKey {
         case ok
         case syncedAt = "synced_at"
+        case syncMode = "sync_mode"
+        case skipped
+        case newSyncTime = "new_sync_time"
         case counts
+        case appliedCounts = "applied_counts"
     }
 }
 
@@ -739,12 +803,44 @@ public struct TodaySnapshot: Sendable, Equatable {
     public let activities: [ActivityRecord]
     public let fetchedAt: Date
 
+    public init(
+        sleepRecords: [SleepRecord],
+        restingHR: HealthMetricStats?,
+        hrv: HealthMetricStats?,
+        athleticPerformance: AthleticPerformance?,
+        bodySnapshot: BodySnapshot? = nil,
+        trainingLoadStats: HealthMetricStats? = nil,
+        runningAbilityStats: HealthMetricStats? = nil,
+        trainingIndexStats: HealthMetricStats? = nil,
+        fitnessIndexStats: HealthMetricStats? = nil,
+        fatigueIndexStats: HealthMetricStats? = nil,
+        bodyWeightStats: HealthMetricStats? = nil,
+        personalBests: [PersonalBest],
+        activities: [ActivityRecord],
+        fetchedAt: Date
+    ) {
+        self.sleepRecords = sleepRecords
+        self.restingHR = restingHR
+        self.hrv = hrv
+        self.athleticPerformance = athleticPerformance
+        self.bodySnapshot = bodySnapshot
+        self.trainingLoadStats = trainingLoadStats
+        self.runningAbilityStats = runningAbilityStats
+        self.trainingIndexStats = trainingIndexStats
+        self.fitnessIndexStats = fitnessIndexStats
+        self.fatigueIndexStats = fatigueIndexStats
+        self.bodyWeightStats = bodyWeightStats
+        self.personalBests = personalBests
+        self.activities = activities
+        self.fetchedAt = fetchedAt
+    }
+
     public var latestSleep: SleepRecord? { sleepRecords.last }
     public var latestRHR: DailyMetric? { restingHR?.latestDaily }
     public var latestHRV: DailyMetric? { hrv?.latestDaily }
     public var latestTrainingLoad: DailyMetric? { trainingLoadStats?.latestDaily }
 
-    public func toSyncPayload(timezone: String = "Asia/Shanghai") -> SyncPayload {
+    private var allDailyMetrics: [DailyMetric] {
         var combinedMetrics: [DailyMetric] = []
         for stats in [
             restingHR,
@@ -760,17 +856,151 @@ public struct TodaySnapshot: Sendable, Equatable {
                 combinedMetrics.append(contentsOf: daily)
             }
         }
-        return SyncPayload(
+        return combinedMetrics
+    }
+
+    public func toSyncPayload(
+        timezone: String = "Asia/Shanghai",
+        deviceID: String = "wearbar-macos",
+        lastSyncTime: Int64 = 0,
+        fullSync: Bool = true
+    ) -> SyncPayload {
+        SyncPayload(
             syncedAt: fetchedAt,
+            syncMode: fullSync ? "full" : "incremental",
+            deviceID: deviceID,
+            lastSyncTime: lastSyncTime,
+            fullSync: fullSync,
             sourceDevice: Host.current().localizedName ?? "macOS-WearBar",
             timezone: timezone,
             sleepRecords: sleepRecords,
-            dailyMetrics: combinedMetrics,
+            dailyMetrics: allDailyMetrics,
             athleticPerformance: athleticPerformance,
             bodySnapshot: bodySnapshot,
             personalBests: personalBests,
             activities: activities
         )
+    }
+
+    /// Computes a deterministic SHA-256 fingerprint of health content (excluding `fetchedAt`
+    /// and `athleticPerformance.recordedAt`) to skip redundant cloud syncs when nothing changed.
+    public func contentFingerprint() -> String {
+        let normalizedPerf = athleticPerformance.map {
+            AthleticPerformance(
+                runningAbility: $0.runningAbility,
+                condition: $0.condition,
+                fitness: $0.fitness,
+                fatigue: $0.fatigue,
+                ranking: $0.ranking,
+                predictedTimes: $0.predictedTimes,
+                recordedAt: nil
+            )
+        }
+        let payload = SyncPayload(
+            syncedAt: Date(timeIntervalSince1970: 0),
+            syncMode: "fingerprint",
+            sourceDevice: "",
+            timezone: "",
+            sleepRecords: sleepRecords.map {
+                SleepRecord(
+                    recordID: $0.recordID,
+                    startTime: $0.startTime,
+                    endTime: $0.endTime,
+                    goBedTime: $0.goBedTime,
+                    fallAsleepTime: $0.fallAsleepTime,
+                    wakeupTime: $0.wakeupTime,
+                    lightSleepMinutes: $0.lightSleepMinutes,
+                    deepSleepMinutes: $0.deepSleepMinutes,
+                    dreamSleepMinutes: $0.dreamSleepMinutes,
+                    awakeMinutes: $0.awakeMinutes,
+                    totalSleepMinutes: $0.totalSleepMinutes,
+                    sleepScore: $0.sleepScore,
+                    sleepEfficiencyPercent: $0.sleepEfficiencyPercent,
+                    sleepLatencyMinutes: $0.sleepLatencyMinutes,
+                    wakeupCount: $0.wakeupCount,
+                    fragments: []
+                )
+            },
+            dailyMetrics: allDailyMetrics.sorted {
+                if $0.metricType != $1.metricType { return $0.metricType < $1.metricType }
+                return $0.day < $1.day
+            },
+            athleticPerformance: normalizedPerf,
+            bodySnapshot: bodySnapshot,
+            personalBests: personalBests.sorted { $0.id < $1.id },
+            activities: activities.sorted { $0.activityID < $1.activityID }
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(payload) else {
+            return ""
+        }
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Builds an incremental delta payload using the server watermark cursor with safe overlap
+    /// windows (48h for sleep/activities, 3 days for daily metrics) so revised records still sync.
+    public func toIncrementalPayload(
+        cursor: SyncCursor,
+        timezone: String = "Asia/Shanghai",
+        deviceID: String = "wearbar-macos",
+        lastSyncTime: Int64 = 0
+    ) -> SyncPayload {
+        guard cursor.hasSynced else {
+            return toSyncPayload(timezone: timezone, deviceID: deviceID, lastSyncTime: lastSyncTime, fullSync: true)
+        }
+
+        let sleepCutoff: Date? = Self.parseISO(cursor.latestSleepTime)?.addingTimeInterval(-48 * 3600)
+        let filteredSleep = sleepRecords.filter { rec in
+            guard let cutoff = sleepCutoff else { return true }
+            guard let ts = rec.endTime ?? rec.startTime else { return true }
+            return ts >= cutoff
+        }
+
+        let activityCutoff: Date? = Self.parseISO(cursor.latestActivityTime)?.addingTimeInterval(-48 * 3600)
+        let filteredActivities = activities.filter { act in
+            guard let cutoff = activityCutoff else { return true }
+            guard let ts = act.endTime ?? act.startTime else { return true }
+            return ts >= cutoff
+        }
+
+        let filteredMetrics = allDailyMetrics.filter { m in
+            guard let maxDayStr = cursor.latestMetricDays[m.metricType],
+                  let maxDate = HealthFormat.parseDayKey(maxDayStr),
+                  let cutoffDate = Calendar(identifier: .gregorian).date(byAdding: .day, value: -3, to: maxDate) else {
+                return true
+            }
+            let cutoffKey = HealthFormat.dayKey(cutoffDate)
+            return m.day >= cutoffKey
+        }
+
+        return SyncPayload(
+            syncedAt: fetchedAt,
+            syncMode: "incremental",
+            deviceID: deviceID,
+            lastSyncTime: lastSyncTime,
+            fullSync: false,
+            sourceDevice: Host.current().localizedName ?? "macOS-WearBar",
+            timezone: timezone,
+            sleepRecords: filteredSleep,
+            dailyMetrics: filteredMetrics,
+            athleticPerformance: athleticPerformance,
+            bodySnapshot: bodySnapshot,
+            personalBests: personalBests,
+            activities: filteredActivities
+        )
+    }
+
+    private static func parseISO(_ raw: String?) -> Date? {
+        guard let raw, !raw.isEmpty else { return nil }
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = withFrac.date(from: raw) { return d }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: raw)
     }
 }
 

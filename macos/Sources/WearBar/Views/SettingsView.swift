@@ -86,12 +86,24 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    Button("立即同步") {
+                    Button("增量同步") {
                         Task {
                             try? store.saveCloudToken(tokenInput)
-                            await store.syncNow()
+                            await store.syncNow(forceFull: false)
                             if case .synced = store.syncState {
-                                testStatus = "已同步到 CDT-server"
+                                testStatus = store.lastSyncSummary ?? "已同步到 CDT-server"
+                            } else if case .failed(let msg) = store.syncState {
+                                testStatus = "同步失败：\(msg)"
+                            }
+                        }
+                    }
+                    .disabled(store.snapshot == nil)
+                    Button("全量同步") {
+                        Task {
+                            try? store.saveCloudToken(tokenInput)
+                            await store.syncNow(forceFull: true)
+                            if case .synced = store.syncState {
+                                testStatus = store.lastSyncSummary ?? "已完成全量同步"
                             } else if case .failed(let msg) = store.syncState {
                                 testStatus = "同步失败：\(msg)"
                             }
@@ -101,6 +113,10 @@ struct SettingsView: View {
                 }
                 if let testStatus {
                     Text(testStatus)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if let summary = store.lastSyncSummary {
+                    Text(summary)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -220,4 +220,74 @@ final class HTCParserTests: XCTestCase {
         XCTAssertEqual(detail.cadenceSeries.first?.value, 176.0)
         XCTAssertEqual(detail.altitudeSeries.first?.value, 42.5)
     }
+
+    func testFingerprintAndIncrementalPayload() {
+        let now = Date(timeIntervalSince1970: 1_766_448_000) // 2025-12-23
+        let tenDaysAgo = now.addingTimeInterval(-10 * 86_400)
+        let oneDayAgo = now.addingTimeInterval(-1 * 86_400)
+
+        let snapA = TodaySnapshot(
+            sleepRecords: [
+                SleepRecord(recordID: "old-sleep", startTime: tenDaysAgo, endTime: tenDaysAgo, sleepScore: 80),
+                SleepRecord(recordID: "new-sleep", startTime: oneDayAgo, endTime: oneDayAgo, sleepScore: 90)
+            ],
+            restingHR: HealthMetricStats(
+                metricType: "resting_hr",
+                daily: [
+                    DailyMetric(metricType: "resting_hr", day: "2025-12-10", fieldName: "restBpm", avg: 55),
+                    DailyMetric(metricType: "resting_hr", day: "2025-12-22", fieldName: "restBpm", avg: 48)
+                ]
+            ),
+            hrv: nil,
+            athleticPerformance: AthleticPerformance(runningAbility: 35.1, recordedAt: now),
+            personalBests: [],
+            activities: [
+                ActivityRecord(activityID: "old-act", startTime: tenDaysAgo, endTime: tenDaysAgo, distance: 3000),
+                ActivityRecord(activityID: "new-act", startTime: oneDayAgo, endTime: oneDayAgo, distance: 2000)
+            ],
+            fetchedAt: now
+        )
+
+        let snapSameLater = TodaySnapshot(
+            sleepRecords: snapA.sleepRecords,
+            restingHR: snapA.restingHR,
+            hrv: snapA.hrv,
+            athleticPerformance: AthleticPerformance(runningAbility: 35.1, recordedAt: now.addingTimeInterval(3600)),
+            personalBests: [],
+            activities: snapA.activities,
+            fetchedAt: now.addingTimeInterval(3600)
+        )
+        XCTAssertEqual(snapA.contentFingerprint(), snapSameLater.contentFingerprint())
+
+        let snapChanged = TodaySnapshot(
+            sleepRecords: snapA.sleepRecords,
+            restingHR: HealthMetricStats(
+                metricType: "resting_hr",
+                daily: [
+                    DailyMetric(metricType: "resting_hr", day: "2025-12-10", fieldName: "restBpm", avg: 55),
+                    DailyMetric(metricType: "resting_hr", day: "2025-12-22", fieldName: "restBpm", avg: 47)
+                ]
+            ),
+            hrv: nil,
+            athleticPerformance: snapA.athleticPerformance,
+            personalBests: [],
+            activities: snapA.activities,
+            fetchedAt: now
+        )
+        XCTAssertNotEqual(snapA.contentFingerprint(), snapChanged.contentFingerprint())
+
+        let iso = ISO8601DateFormatter()
+        let cursor = SyncCursor(
+            hasSynced: true,
+            lastSyncedAt: iso.string(from: oneDayAgo),
+            latestSleepTime: iso.string(from: oneDayAgo),
+            latestActivityTime: iso.string(from: oneDayAgo),
+            latestMetricDays: ["resting_hr": "2025-12-22"]
+        )
+        let delta = snapA.toIncrementalPayload(cursor: cursor)
+        XCTAssertEqual(delta.syncMode, "incremental")
+        XCTAssertEqual(delta.sleepRecords.map(\.recordID), ["new-sleep"])
+        XCTAssertEqual(delta.activities.map(\.activityID), ["new-act"])
+        XCTAssertEqual(delta.dailyMetrics.map(\.day), ["2025-12-22"])
+    }
 }

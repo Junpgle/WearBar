@@ -113,6 +113,43 @@ public enum CloudSyncClient {
         return (token: token, username: user?["username"] as? String)
     }
 
+    /// Fetches the server-side sync watermark cursor so WearBar can send only changed/new records.
+    public static func fetchCursor(
+        baseURL: String,
+        token: String
+    ) async throws -> SyncCursor {
+        guard let base = normalizeBaseURL(baseURL) else {
+            throw CloudSyncError.invalidBaseURL
+        }
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanToken.isEmpty else {
+            throw CloudSyncError.missingToken
+        }
+
+        let url = base.appendingPathComponent("api/wearbar/cursor")
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 10
+        req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw CloudSyncError.network(error)
+        }
+
+        guard let http = resp as? HTTPURLResponse else {
+            throw CloudSyncError.httpStatus(0, "无效响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let snippet = String(data: data.prefix(200), encoding: .utf8) ?? ""
+            throw CloudSyncError.httpStatus(http.statusCode, snippet)
+        }
+        return try JSONDecoder().decode(SyncCursor.self, from: data)
+    }
+
     /// Pushes normalized health data to CDT-server (`POST /api/wearbar/sync`).
     /// Accepts either a CDT session JWT or a read-write `cdt_mcp_...` token with `health` scope.
     public static func pushSync(

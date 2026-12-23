@@ -41,6 +41,7 @@ public final class HealthStore: ObservableObject {
     @Published public private(set) var isLoadingAnalytics = false
     @Published public private(set) var authState: AuthState = .missingCredentials
     @Published public private(set) var syncState: SyncState = .idle
+    @Published public private(set) var lastSyncSummary: String?
     @Published public private(set) var lastError: String?
     @Published public private(set) var savedPageURL: String?
 
@@ -408,7 +409,17 @@ public final class HealthStore: ObservableObject {
         }
     }
 
-    public func syncNow() async {
+    private func fingerprintDefaultsKey() -> String {
+        let normalized = CloudSyncClient.normalizeBaseURL(config.cloudBaseURL)?.absoluteString ?? config.cloudBaseURL
+        return "wearbar.lastSyncedFingerprint.\(normalized)"
+    }
+
+    private func syncTimeDefaultsKey() -> String {
+        let normalized = CloudSyncClient.normalizeBaseURL(config.cloudBaseURL)?.absoluteString ?? config.cloudBaseURL
+        return "wearbar.lastSyncTimeMs.\(normalized)"
+    }
+
+    public func syncNow(forceFull: Bool = false) async {
         guard let snapshot else {
             syncState = .failed("暂无本地数据可同步")
             return
@@ -422,15 +433,64 @@ public final class HealthStore: ObservableObject {
             return
         }
 
+        let fpKey = fingerprintDefaultsKey()
+        let timeKey = syncTimeDefaultsKey()
+        let savedLastSyncTime = Int64(UserDefaults.standard.object(forKey: timeKey) as? Int64 ?? Int64(UserDefaults.standard.integer(forKey: timeKey)))
+        let fingerprint = snapshot.contentFingerprint()
+        if !forceFull && savedLastSyncTime > 0 && !fingerprint.isEmpty && UserDefaults.standard.string(forKey: fpKey) == fingerprint {
+            syncState = .synced(Date())
+            lastSyncSummary = "数据无变化，已跳过上传"
+            return
+        }
+
         syncState = .syncing
         let tzName = TimeZone.current.identifier
-        let payload = snapshot.toSyncPayload(timezone: tzName)
+        let payload: SyncPayload
+        if forceFull {
+            payload = snapshot.toSyncPayload(
+                timezone: tzName,
+                deviceID: "wearbar-macos",
+                lastSyncTime: 0,
+                fullSync: true
+            )
+        } else if let cursor = try? await CloudSyncClient.fetchCursor(
+            baseURL: config.cloudBaseURL,
+            token: cloudToken
+        ), cursor.hasSynced {
+            payload = snapshot.toIncrementalPayload(
+                cursor: cursor,
+                timezone: tzName,
+                deviceID: "wearbar-macos",
+                lastSyncTime: savedLastSyncTime
+            )
+        } else {
+            payload = snapshot.toSyncPayload(
+                timezone: tzName,
+                deviceID: "wearbar-macos",
+                lastSyncTime: savedLastSyncTime,
+                fullSync: savedLastSyncTime == 0
+            )
+        }
+
         do {
-            _ = try await CloudSyncClient.pushSync(
+            let result = try await CloudSyncClient.pushSync(
                 payload: payload,
                 baseURL: config.cloudBaseURL,
                 token: cloudToken
             )
+            if !fingerprint.isEmpty {
+                UserDefaults.standard.set(fingerprint, forKey: fpKey)
+            }
+            if let newTime = result.newSyncTime, newTime > 0 {
+                UserDefaults.standard.set(newTime, forKey: timeKey)
+            }
+            let appliedTotal = (result.appliedCounts ?? result.counts).values.reduce(0, +)
+            let modeLabel = (result.syncMode ?? payload.syncMode) == "incremental" ? "增量同步" : "全量同步"
+            if result.skipped == true || (appliedTotal == 0 && !forceFull) {
+                lastSyncSummary = "云端已是最新，无版本变更"
+            } else {
+                lastSyncSummary = "\(modeLabel) · \(appliedTotal) 项变更"
+            }
             syncState = .synced(Date())
         } catch {
             syncState = .failed(error.localizedDescription)
