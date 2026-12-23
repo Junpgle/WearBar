@@ -1,0 +1,254 @@
+import SwiftUI
+
+struct CalendarTab: View {
+    @ObservedObject var store: HealthStore
+
+    @State private var displayedMonth: Date = Date()
+    @State private var selectedDayKey: String = HealthFormat.dayKey(Date())
+
+    private let weekdayHeaders = ["一", "二", "三", "四", "五", "六", "日"]
+    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 12) {
+                monthHeader
+                LazyVGrid(columns: gridColumns, spacing: 6) {
+                    ForEach(weekdayHeaders, id: \.self) { label in
+                        Text(label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                LazyVGrid(columns: gridColumns, spacing: 6) {
+                    ForEach(Array(calendarCells.enumerated()), id: \.offset) { _, date in
+                        if let date {
+                            dayCell(date)
+                        } else {
+                            Color.clear.frame(height: 78)
+                        }
+                    }
+                }
+                Spacer()
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity)
+
+            Divider()
+
+            dayInspector
+                .frame(width: 340)
+        }
+    }
+
+    private var monthHeader: some View {
+        HStack {
+            Text(monthTitle)
+                .font(.title2.weight(.bold))
+            Spacer()
+            Button {
+                shiftMonth(-1)
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button("今天") {
+                displayedMonth = Date()
+                selectedDayKey = HealthFormat.dayKey(Date())
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                shiftMonth(1)
+            } label: {
+                Image(systemName: "chevron.right")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+    }
+
+    private var monthTitle: String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy年 M月"
+        return f.string(from: displayedMonth)
+    }
+
+    private func shiftMonth(_ delta: Int) {
+        if let next = Calendar.current.date(byAdding: .month, value: delta, to: displayedMonth) {
+            displayedMonth = next
+        }
+    }
+
+    private var calendarCells: [Date?] {
+        var cal = Calendar(identifier: .gregorian)
+        cal.firstWeekday = 2 // Monday
+        guard let monthInterval = cal.dateInterval(of: .month, for: displayedMonth),
+              let daysRange = cal.range(of: .day, in: .month, for: displayedMonth) else {
+            return []
+        }
+        let firstDay = monthInterval.start
+        let weekday = cal.component(.weekday, from: firstDay)
+        let leadingEmpty = (weekday + 5) % 7 // Monday = 0, Sunday = 6
+
+        var cells: [Date?] = Array(repeating: nil, count: leadingEmpty)
+        for dayOffset in 0..<daysRange.count {
+            cells.append(cal.date(byAdding: .day, value: dayOffset, to: firstDay))
+        }
+        return cells
+    }
+
+    private func dayCell(_ date: Date) -> some View {
+        let key = HealthFormat.dayKey(date)
+        let isSelected = key == selectedDayKey
+        let isToday = key == HealthFormat.dayKey(Date())
+        let dayNum = Calendar.current.component(.day, from: date)
+
+        let acts = activities(forDay: key)
+        let sleep = sleepRecord(forDay: key)
+        let rhr = store.snapshot?.restingHR?.metric(forDay: key)
+        let distKm = acts.compactMap(\.distance).reduce(0, +) / 1000.0
+
+        return Button {
+            selectedDayKey = key
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("\(dayNum)")
+                        .font(.caption.weight(isToday ? .bold : .medium))
+                        .foregroundStyle(isToday ? .white : .primary)
+                        .padding(.horizontal, isToday ? 5 : 0)
+                        .padding(.vertical, isToday ? 1 : 0)
+                        .background(isToday ? Color.orange : Color.clear, in: Capsule())
+                    Spacer()
+                }
+                if distKm > 0 {
+                    Text(String(format: "%.1f km", distKm))
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+                        .foregroundStyle(.orange)
+                }
+                if let score = sleep?.sleepScore {
+                    Text("眠 \(score)")
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.indigo.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+                        .foregroundStyle(.indigo)
+                }
+                if let bpm = rhr?.avg {
+                    Text("♥ \(Int(bpm.rounded()))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.red)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
+            .background(
+                isSelected ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
+                in: RoundedRectangle(cornerRadius: 8)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(isSelected ? Color.accentColor : Color.primary.opacity(0.06), lineWidth: isSelected ? 1.5 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var dayInspector: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(selectedDayKey)
+                    .font(.title3.weight(.bold).monospacedDigit())
+
+                if let sleep = sleepRecord(forDay: selectedDayKey) {
+                    DashCard(title: "睡眠", icon: "bed.double.fill", accent: .indigo, trailing: sleep.sleepScore.map { "\($0) 分" }) {
+                        Text("总睡眠 \(HealthFormat.sleepDuration(sleep.totalSleepMinutes)) · 效率 \(sleep.sleepEfficiencyPercent.map { "\($0)%" } ?? "--")")
+                            .font(.caption)
+                        HStack(spacing: 10) {
+                            Text("深 \(sleep.deepSleepMinutes.map { "\($0)m" } ?? "--")")
+                            Text("浅 \(sleep.lightSleepMinutes.map { "\($0)m" } ?? "--")")
+                            Text("REM \(sleep.dreamSleepMinutes.map { "\($0)m" } ?? "--")")
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    let rhr = store.snapshot?.restingHR?.metric(forDay: selectedDayKey)?.avg
+                    let hrv = store.snapshot?.hrv?.metric(forDay: selectedDayKey)?.avg
+                    let load = store.snapshot?.trainingLoadStats?.metric(forDay: selectedDayKey)?.displayValue
+                    inspectorTile("静息心率", rhr.map { "\(Int($0.rounded())) bpm" } ?? "--", .red)
+                    inspectorTile("HRV", hrv.map { "\(Int($0.rounded())) ms" } ?? "--", .teal)
+                    inspectorTile("负荷", load.map { String(format: "%.0f", $0) } ?? "--", .pink)
+                }
+
+                let acts = activities(forDay: selectedDayKey)
+                DashCard(title: "当日运动", icon: "figure.run", accent: .orange, trailing: "\(acts.count) 项") {
+                    if acts.isEmpty {
+                        Text("当日无运动记录")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        VStack(spacing: 8) {
+                            ForEach(acts) { act in
+                                Button {
+                                    store.selectedActivityForDetail = act
+                                    store.selectedDashboardTab = .activities
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(act.activityTypeName)
+                                                .font(.subheadline.weight(.medium))
+                                                .foregroundStyle(.primary)
+                                            Text("\(HealthFormat.distanceKm(act.distance)) · \(HealthFormat.activeDuration(act.activeTimeMs))")
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func inspectorTile(_ title: String, _ value: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(color)
+            Text(value)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func activities(forDay key: String) -> [ActivityRecord] {
+        (store.snapshot?.activities ?? []).filter { $0.localDayKey == key }
+    }
+
+    private func sleepRecord(forDay key: String) -> SleepRecord? {
+        (store.snapshot?.sleepRecords ?? []).first { $0.localDayKey == key }
+    }
+}

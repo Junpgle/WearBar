@@ -1,0 +1,223 @@
+import XCTest
+@testable import WearBar
+
+final class HTCParserTests: XCTestCase {
+    func testMakeURLEncodesPlusSign() {
+        let url = HTCClient.makeURL(
+            "\(HTCClient.baseURL)/athleticPerformance/latest",
+            queryItems: [("timeZone", "+0800")]
+        )
+        XCTAssertTrue(url.absoluteString.contains("timeZone=%2B0800"), "Expected %2B0800 in \(url.absoluteString)")
+    }
+
+    func testParseSleepRecordsWithFragments() {
+        let raw: [String: Any] = [
+            "healthRecords": [
+                [
+                    "id": "sleep-2026-12-23",
+                    "startTime": Int64(1_766_419_200_000_000_000),
+                    "endTime": Int64(1_766_448_000_000_000_000),
+                    "value": [
+                        ["fieldName": "go_bed_time", "longValue": Int64(1_766_419_200_000)],
+                        ["fieldName": "fall_asleep_time", "longValue": Int64(1_766_419_800_000)],
+                        ["fieldName": "wakeup_time", "longValue": Int64(1_766_448_000_000)],
+                        ["fieldName": "light_sleep_time", "integerValue": 199],
+                        ["fieldName": "deep_sleep_time", "integerValue": 165],
+                        ["fieldName": "dream_time", "integerValue": 106],
+                        ["fieldName": "all_sleep_time", "integerValue": 470],
+                        ["fieldName": "awake_time", "integerValue": 12],
+                        ["fieldName": "sleep_score", "integerValue": 91],
+                        ["fieldName": "sleep_efficiency", "integerValue": 98],
+                        ["fieldName": "sleep_latency", "integerValue": 10],
+                        ["fieldName": "wakeup_count", "integerValue": 1]
+                    ],
+                    "subData": [
+                        "com.huawei.continuous.sleep.fragment": [
+                            "samplePoints": [
+                                [
+                                    "startTime": Int64(1_766_419_800_000_000_000),
+                                    "endTime": Int64(1_766_421_600_000_000_000),
+                                    "value": [["fieldName": "sleep_state", "integerValue": 1]]
+                                ],
+                                [
+                                    "startTime": Int64(1_766_421_600_000_000_000),
+                                    "endTime": Int64(1_766_423_400_000_000_000),
+                                    "value": [["fieldName": "sleep_state", "integerValue": 2]]
+                                ]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+
+        let records = HTCParser.parseSleepRecords(raw)
+        XCTAssertEqual(records.count, 1)
+        let r = records[0]
+        XCTAssertEqual(r.totalSleepMinutes, 470)
+        XCTAssertEqual(r.sleepScore, 91)
+        XCTAssertEqual(r.fragments.count, 2)
+        XCTAssertEqual(r.fragments[0].state, 1)
+        XCTAssertEqual(r.fragments[1].state, 2)
+    }
+
+    func testParseRestingHRAndHRVWithBaseline() {
+        let rhrRaw: [String: Any] = [
+            "results": [
+                ["fieldName": "restBpm", "statistics": ["avg": 53.5, "min": 51, "max": 56, "count": 2]]
+            ],
+            "groupResults": [
+                [
+                    "groupStatistics": [
+                        ["fieldName": "restBpm", "startDay": 20261223, "statistics": ["avg": 52, "min": 52, "max": 52, "count": 1]],
+                        ["fieldName": "restBpm", "startDay": 20261222, "statistics": ["avg": 55, "min": 55, "max": 55, "count": 1]]
+                    ]
+                ]
+            ]
+        ]
+        let rhr = HTCParser.parseHealthMetricStats(rhrRaw, metricType: "resting_hr", defaultFieldName: "restBpm")
+        XCTAssertEqual(rhr.daily.count, 2)
+        XCTAssertEqual(rhr.latestDaily?.avg, 52.0)
+
+        let hrvRaw: [String: Any] = [
+            "results": [
+                ["fieldName": "avgHrv", "statistics": ["avg": 100.0, "min": 80.0, "max": 120.0, "count": 1]]
+            ],
+            "groupResults": [
+                [
+                    "groupStatistics": [
+                        ["fieldName": "avgHrv", "startDay": "20261223", "statistics": ["avg": 100.0, "min": 80.0, "max": 120.0, "count": 1]],
+                        ["fieldName": "minHrvBaseline", "startDay": "20261223", "statistics": ["min": 85.0, "avg": 85.0]],
+                        ["fieldName": "maxHrvBaseline", "startDay": "20261223", "statistics": ["max": 125.0, "avg": 125.0]]
+                    ]
+                ]
+            ]
+        ]
+        let hrv = HTCParser.parseHRVStatsWithBaseline(hrvRaw)
+        XCTAssertEqual(hrv.daily.count, 1)
+        XCTAssertEqual(hrv.latestDaily?.avg, 100.0)
+        XCTAssertEqual(hrv.latestDaily?.baselineMin, 85.0)
+        XCTAssertEqual(hrv.latestDaily?.baselineMax, 125.0)
+    }
+
+    func testParseVO2WeightAndHeartRateZones() {
+        let vo2Raw: [String: Any] = [
+            "samplePoints": [
+                "com.huawei.vo2max": [
+                    "startTime": Int64(1_766_419_200_000_000_000),
+                    "value": [["fieldName": "vo2max", "integerValue": 35]]
+                ]
+            ]
+        ]
+        let (vo2, vo2Date) = HTCParser.parseLatestVO2Max(vo2Raw)
+        XCTAssertEqual(vo2, 35)
+        XCTAssertNotNil(vo2Date)
+
+        let weightRaw: [String: Any] = [
+            "samplePoints": [
+                "com.huawei.instantaneous.body_weight": [
+                    "startTime": Int64(1_766_419_200_000_000_000),
+                    "value": [
+                        ["fieldName": "body_weight", "floatValue": 78.6],
+                        ["fieldName": "bmi", "floatValue": 36.4]
+                    ]
+                ]
+            ]
+        ]
+        let weight = HTCParser.parseLatestBodyWeight(weightRaw)
+        XCTAssertEqual(weight.weightKg, 78.6)
+        XCTAssertEqual(weight.bmi, 36.4)
+        XCTAssertNotNil(weight.time)
+
+        let configJSON = """
+        {"mOtherHeartRateData":{"mWarmUpThreshold":100,"mFatBurnThreshold":120,"mAerobicThreshold":140,"mAnaerobicThreshold":160,"mLacticAcidThreshold":180,"mMaxThreshold":200,"mRestHeartRate":48}}
+        """
+        let zonesRaw: [String: Any] = [
+            "sampleConfigs": [["type": "9002", "id": "900200028", "configData": configJSON]]
+        ]
+        let zones = HTCParser.parseHeartRateZones(zonesRaw)
+        XCTAssertEqual(zones?.warmUp, 100)
+        XCTAssertEqual(zones?.maxHR, 200)
+        XCTAssertEqual(zones?.restHR, 48)
+        XCTAssertEqual(zones?.zoneRows.count, 5)
+    }
+
+    func testParseActivitySummaryAndDetailTimeSeries() {
+        let actRaw: [String: Any] = [
+            "activityRecord": [
+                [
+                    "activityId": "run-1",
+                    "startTime": Int64(1_766_400_000_000),
+                    "endTime": Int64(1_766_402_100_000),
+                    "activityType": 56,
+                    "activeTime": Int64(2_100_000),
+                    "activitySummary": [
+                        "dataSummary": [
+                            [
+                                "dataTypeName": "com.huawei.continuous.distance.total",
+                                "value": [["fieldName": "distance", "floatValue": 2000.0]]
+                            ],
+                            [
+                                "dataTypeName": "com.huawei.continuous.heart_rate.statistics",
+                                "value": [["fieldName": "averageHeartRate", "floatValue": 170.0]]
+                            ]
+                        ],
+                        "paceSummary": [
+                            "avgPace": 352.0,
+                            "bestPace": 310.0,
+                            "paceMap": ["1": 360.0, "2": 344.0]
+                        ],
+                        "performanceSummary": [
+                            "vo2Max": 35.0,
+                            "loadPeak": 44.0,
+                            "paceZoneStatistics": ["anaerobic": 240.0, "lacticAcid": 300.0]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let acts = HTCParser.parseActivityRecords(actRaw)
+        XCTAssertEqual(acts.count, 1)
+        XCTAssertEqual(acts[0].loadPeak, 44.0)
+        XCTAssertEqual(acts[0].paceMap["1"], 360.0)
+        XCTAssertEqual(acts[0].paceZones["anaerobic"], 240.0)
+        XCTAssertEqual(acts[0].activityTypeName, "户外跑步")
+
+        let detailRaw: [[String: Any]] = [
+            [
+                "id": "run-1",
+                "details": [
+                    [
+                        "samplePoints": [
+                            [
+                                "dataTypeName": "com.huawei.instantaneous.exercise_heart_rate",
+                                "startTime": Int64(1_766_400_000_000_000_000),
+                                "value": [["fieldName": "bpm", "integerValue": 150]]
+                            ],
+                            [
+                                "dataTypeName": "com.huawei.instantaneous.speed",
+                                "startTime": Int64(1_766_400_010_000_000_000),
+                                "value": [["fieldName": "speed", "floatValue": 3.0]]
+                            ],
+                            [
+                                "dataTypeName": "com.huawei.instantaneous.steps.rate",
+                                "startTime": Int64(1_766_400_010_000_000_000),
+                                "value": [["fieldName": "step_rate", "integerValue": 176]]
+                            ],
+                            [
+                                "dataTypeName": "com.huawei.instantaneous.altitude",
+                                "startTime": Int64(1_766_400_010_000_000_000),
+                                "value": [["fieldName": "altitude", "floatValue": 42.5]]
+                            ]
+                        ]
+                    ]
+                ]
+            ]
+        ]
+        let detail = HTCParser.parseActivityDetail(detailRaw, activityID: "run-1")
+        XCTAssertEqual(detail.heartRateSeries.first?.value, 150.0)
+        XCTAssertEqual(detail.paceSeries.first?.value ?? 0, 1000.0 / 3.0, accuracy: 0.1)
+        XCTAssertEqual(detail.cadenceSeries.first?.value, 176.0)
+        XCTAssertEqual(detail.altitudeSeries.first?.value, 42.5)
+    }
+}
