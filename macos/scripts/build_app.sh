@@ -5,7 +5,11 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 echo "Building WearBar (release)..."
-swift build -c release
+SDK_PATH="$(xcrun --show-sdk-path)"
+swift build -c release \
+    -Xswiftc -sdk -Xswiftc "$SDK_PATH" \
+    -Xswiftc -target -Xswiftc arm64-apple-macosx26.0 \
+    -Xlinker -platform_version -Xlinker macos -Xlinker 26.0 -Xlinker 26.0
 
 APP_DIR="$ROOT_DIR/dist/WearBar.app"
 CONTENTS_DIR="$APP_DIR/Contents"
@@ -38,7 +42,7 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>26.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
@@ -48,3 +52,20 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
 EOF
 
 echo "Built app bundle at: $APP_DIR"
+
+# Sign with a stable identity so macOS Keychain remembers "始终允许" across rebuilds.
+SIGN_ID="${CODESIGN_IDENTITY:-}"
+if [[ -z "$SIGN_ID" ]]; then
+    SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null \
+        | awk -F '"' '/Apple Development:/ {print $2; exit}' || true)"
+fi
+
+if [[ -n "$SIGN_ID" ]]; then
+    codesign --force --sign "$SIGN_ID" "$APP_DIR"
+    echo "Signed WearBar.app with Apple Development identity."
+else
+    codesign --force --sign - "$APP_DIR"
+    echo "Ad-hoc signed WearBar.app (no Apple Development identity found)."
+fi
+
+codesign --verify --verbose=2 "$APP_DIR"

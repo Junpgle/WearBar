@@ -23,6 +23,7 @@ public final class AppConfig: ObservableObject {
         static let refreshIntervalMinutes = "wearbar.refreshIntervalMinutes"
         static let menuBarDisplayMode = "wearbar.menuBarDisplayMode"
         static let authStartURL = "wearbar.authStartURL"
+        static let requireTouchIDOnOpen = "wearbar.requireTouchIDOnOpen"
     }
 
     private let defaults: UserDefaults
@@ -47,6 +48,10 @@ public final class AppConfig: ObservableObject {
         didSet { defaults.set(authStartURL, forKey: Keys.authStartURL) }
     }
 
+    @Published public var requireTouchIDOnOpen: Bool {
+        didSet { defaults.set(requireTouchIDOnOpen, forKey: Keys.requireTouchIDOnOpen) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.cloudBaseURL = defaults.string(forKey: Keys.cloudBaseURL) ?? ""
@@ -61,6 +66,7 @@ public final class AppConfig: ObservableObject {
         }
         self.authStartURL = defaults.string(forKey: Keys.authStartURL)
             ?? "https://health.cloud.huawei.com/TrainingCamp#/dashboard"
+        self.requireTouchIDOnOpen = defaults.bool(forKey: Keys.requireTouchIDOnOpen)
     }
 
     public var isCloudConfigured: Bool {

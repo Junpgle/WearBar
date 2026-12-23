@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "WearBar",
     platforms: [
-        .macOS(.v14)
+        .macOS("26.0")
     ],
     products: [
         .executable(name: "WearBar", targets: ["WearBar"])
@@ -17,7 +17,8 @@ let package = Package(
                 .linkedFramework("Security"),
                 .linkedFramework("WebKit"),
                 .linkedFramework("AppKit"),
-                .linkedFramework("SwiftUI")
+                .linkedFramework("SwiftUI"),
+                .linkedFramework("LocalAuthentication")
             ]
         ),
         .testTarget(

@@ -145,6 +145,14 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+
+            Section("安全") {
+                Toggle("打开健康面板时使用触控 ID（指纹）验证", isOn: $config.requireTouchIDOnOpen)
+                    .disabled(!BiometricAuth.canUseBiometrics)
+                Text("应用已使用本地 Apple Development 证书签名。首次弹出钥匙串授权时点击一次“始终允许”，之后重启或重新编译都不会再反复询问密码。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
