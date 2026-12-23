@@ -12,7 +12,7 @@ public enum CloudSyncError: LocalizedError {
         case .invalidBaseURL:
             return "CDT-server 地址无效，请输入完整的 http(s):// URL"
         case .missingToken:
-            return "请先登录 CDT 账号或填写 Token"
+            return "请先登录 CDT 账号"
         case .loginFailed(let msg):
             return "CDT 登录失败：\(msg)"
         case .httpStatus(let code, let detail):

@@ -16,21 +16,43 @@ public enum MenuBarDisplayMode: String, CaseIterable, Identifiable {
     }
 }
 
+public enum GreetingHelper {
+    public static func greeting(
+        username: String,
+        date: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        let hour = calendar.component(.hour, from: date)
+        let prefix: String
+        switch hour {
+        case 5..<9: prefix = "早上好"
+        case 9..<12: prefix = "上午好"
+        case 12..<14: prefix = "中午好"
+        case 14..<18: prefix = "下午好"
+        case 18..<23: prefix = "晚上好"
+        default: prefix = "夜深了"
+        }
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? prefix : "\(prefix)，\(trimmed)"
+    }
+}
+
 public final class AppConfig: ObservableObject {
+    public static let cdtBaseURL = "https://api-cdt.junpgle.dev"
+
     private enum Keys {
-        static let cloudBaseURL = "wearbar.cloudBaseURL"
         static let autoSyncEnabled = "wearbar.autoSyncEnabled"
         static let refreshIntervalMinutes = "wearbar.refreshIntervalMinutes"
         static let menuBarDisplayMode = "wearbar.menuBarDisplayMode"
         static let authStartURL = "wearbar.authStartURL"
         static let requireTouchIDOnOpen = "wearbar.requireTouchIDOnOpen"
+        static let cdtUsername = "wearbar.cdtUsername"
+        static let autoReloginEnabled = "wearbar.autoReloginEnabled"
     }
 
     private let defaults: UserDefaults
 
-    @Published public var cloudBaseURL: String {
-        didSet { defaults.set(cloudBaseURL, forKey: Keys.cloudBaseURL) }
-    }
+    public var cloudBaseURL: String { Self.cdtBaseURL }
 
     @Published public var autoSyncEnabled: Bool {
         didSet { defaults.set(autoSyncEnabled, forKey: Keys.autoSyncEnabled) }
@@ -52,9 +74,16 @@ public final class AppConfig: ObservableObject {
         didSet { defaults.set(requireTouchIDOnOpen, forKey: Keys.requireTouchIDOnOpen) }
     }
 
+    @Published public var cdtUsername: String {
+        didSet { defaults.set(cdtUsername, forKey: Keys.cdtUsername) }
+    }
+
+    @Published public var autoReloginEnabled: Bool {
+        didSet { defaults.set(autoReloginEnabled, forKey: Keys.autoReloginEnabled) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.cloudBaseURL = defaults.string(forKey: Keys.cloudBaseURL) ?? ""
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? true
         let savedInterval = defaults.integer(forKey: Keys.refreshIntervalMinutes)
         self.refreshIntervalMinutes = savedInterval > 0 ? savedInterval : 30
@@ -67,9 +96,17 @@ public final class AppConfig: ObservableObject {
         self.authStartURL = defaults.string(forKey: Keys.authStartURL)
             ?? "https://health.cloud.huawei.com/TrainingCamp#/dashboard"
         self.requireTouchIDOnOpen = defaults.bool(forKey: Keys.requireTouchIDOnOpen)
+        self.cdtUsername = defaults.string(forKey: Keys.cdtUsername) ?? ""
+        self.autoReloginEnabled = defaults.object(forKey: Keys.autoReloginEnabled) as? Bool ?? true
     }
 
-    public var isCloudConfigured: Bool {
-        !cloudBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    public var displayUsername: String {
+        let cdt = cdtUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cdt.isEmpty { return cdt }
+        let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+        if !full.isEmpty { return full }
+        return NSUserName()
     }
+
+    public var isCloudConfigured: Bool { true }
 }

@@ -18,7 +18,8 @@ let package = Package(
                 .linkedFramework("WebKit"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
-                .linkedFramework("LocalAuthentication")
+                .linkedFramework("LocalAuthentication"),
+                .linkedFramework("ServiceManagement")
             ]
         ),
         .testTarget(

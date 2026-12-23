@@ -8,11 +8,15 @@ struct SettingsView: View {
 
     @State private var emailInput: String = ""
     @State private var passwordInput: String = ""
-    @State private var tokenInput: String = ""
+    @State private var huaweiUsernameInput: String = ""
+    @State private var huaweiPasswordInput: String = ""
+    @State private var savedHuaweiUsername: String?
     @State private var isLoggingIn = false
     @State private var showTurnstileSheet = false
     @State private var testStatus: String?
     @State private var authMessage: String?
+    @State private var launchAtLoginEnabled = false
+    @State private var launchAtLoginMessage: String?
 
     var body: some View {
         TabView {
@@ -34,7 +38,12 @@ struct SettingsView: View {
         .padding(16)
         .frame(width: 500, height: 420)
         .onAppear {
-            tokenInput = store.currentCloudToken()
+            if let saved = KeychainStore.loadHuaweiLogin() {
+                savedHuaweiUsername = saved.username
+                huaweiUsernameInput = saved.username
+            } else {
+                savedHuaweiUsername = nil
+            }
         }
         .sheet(isPresented: $showTurnstileSheet) {
             CDTTurnstileSheet(baseURL: config.cloudBaseURL) { token in
@@ -45,37 +54,40 @@ struct SettingsView: View {
 
     private var cloudTab: some View {
         Form {
-            Section("CDT-server 地址") {
-                TextField("服务地址 (HTTPS)", text: $config.cloudBaseURL, prompt: Text("https://your-cdt-domain.com"))
-                    .onChange(of: config.cloudBaseURL) { _, _ in
-                        store.updateSyncConfigState()
+            Section("CDT 账号登录") {
+                LabeledContent("登录状态") {
+                    if store.hasCloudToken {
+                        Label("已登录", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Label("未登录", systemImage: "xmark.circle")
+                            .foregroundStyle(.secondary)
                     }
+                }
+                TextField("邮箱", text: $emailInput, prompt: Text("name@example.com"))
+                SecureField("密码（仅用于获取 JWT，不保存）", text: $passwordInput)
+                HStack {
+                    Button(isLoggingIn ? "登录中…" : "登录并获取凭证") {
+                        testStatus = nil
+                        showTurnstileSheet = true
+                    }
+                    .disabled(isLoggingIn || emailInput.isEmpty || passwordInput.isEmpty)
+
+                    if store.hasCloudToken {
+                        Button("退出登录", role: .destructive) {
+                            store.clearCloudToken()
+                            config.cdtUsername = ""
+                            testStatus = "已退出 CDT 账号"
+                        }
+                    }
+                }
                 Text("直接复用 CDT-server 的账号体系、OAuth 2.1 与 /mcp 端点；同步后 ChatGPT 调用 query_health 即可读取健康数据。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            Section("方式一：CDT 账号登录") {
-                TextField("邮箱", text: $emailInput, prompt: Text("name@example.com"))
-                SecureField("密码（仅用于获取 JWT，不保存）", text: $passwordInput)
-                Button(isLoggingIn ? "登录中…" : "登录并获取凭证") {
-                    testStatus = nil
-                    showTurnstileSheet = true
-                }
-                .disabled(isLoggingIn || !config.isCloudConfigured || emailInput.isEmpty || passwordInput.isEmpty)
-            }
-
-            Section("方式二：手动填写 Token（JWT 或读写 cdt_mcp_…）") {
-                SecureField("Bearer Token", text: $tokenInput, prompt: Text("JWT 或带 health 权限的读写 cdt_mcp_ Token"))
+            Section("同步操作") {
                 HStack {
-                    Button("保存 Token") {
-                        do {
-                            try store.saveCloudToken(tokenInput)
-                            testStatus = "凭证已安全保存到 macOS 钥匙串"
-                        } catch {
-                            testStatus = "保存失败：\(error.localizedDescription)"
-                        }
-                    }
                     Button("测试连通性") {
                         Task {
                             do {
@@ -88,7 +100,6 @@ struct SettingsView: View {
                     }
                     Button("增量同步") {
                         Task {
-                            try? store.saveCloudToken(tokenInput)
                             await store.syncNow(forceFull: false)
                             if case .synced = store.syncState {
                                 testStatus = store.lastSyncSummary ?? "已同步到 CDT-server"
@@ -97,10 +108,9 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .disabled(store.snapshot == nil)
+                    .disabled(store.snapshot == nil || !store.hasCloudToken)
                     Button("全量同步") {
                         Task {
-                            try? store.saveCloudToken(tokenInput)
                             await store.syncNow(forceFull: true)
                             if case .synced = store.syncState {
                                 testStatus = store.lastSyncSummary ?? "已完成全量同步"
@@ -109,7 +119,7 @@ struct SettingsView: View {
                             }
                         }
                     }
-                    .disabled(store.snapshot == nil)
+                    .disabled(store.snapshot == nil || !store.hasCloudToken)
                 }
                 if let testStatus {
                     Text(testStatus)
@@ -153,11 +163,14 @@ struct SettingsView: View {
                     turnstileToken: turnstileToken
                 )
                 await MainActor.run {
-                    tokenInput = result.token
                     passwordInput = ""
                     try? store.saveCloudToken(result.token)
+                    let displayName = (result.username?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                        ? result.username!.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : email.trimmingCharacters(in: .whitespacesAndNewlines)
+                    config.cdtUsername = displayName
                     isLoggingIn = false
-                    testStatus = "登录成功（\(result.username ?? email)），凭证已保存至钥匙串"
+                    testStatus = "登录成功（\(displayName)），凭证已保存至钥匙串"
                 }
             } catch {
                 await MainActor.run {
@@ -217,6 +230,53 @@ struct SettingsView: View {
                 }
             }
 
+            Section("华为账号自动填充（本机钥匙串）") {
+                LabeledContent("保存状态") {
+                    if let savedHuaweiUsername {
+                        Label("已保存（\(savedHuaweiUsername)）", systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                    } else {
+                        Label("未保存", systemImage: "xmark.circle")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                TextField("华为账号（手机号 / 邮箱）", text: $huaweiUsernameInput)
+                SecureField("华为密码", text: $huaweiPasswordInput)
+                HStack {
+                    Button("保存至钥匙串") {
+                        let creds = HuaweiLoginCredentials(
+                            username: huaweiUsernameInput,
+                            password: huaweiPasswordInput
+                        )
+                        do {
+                            try KeychainStore.saveHuaweiLogin(creds)
+                            let trimmed = huaweiUsernameInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                            savedHuaweiUsername = trimmed
+                            huaweiUsernameInput = trimmed
+                            huaweiPasswordInput = ""
+                            authMessage = "已保存华为账号至本机钥匙串，打开网页授权时会自动填充"
+                        } catch {
+                            authMessage = "保存华为账号失败：\(error.localizedDescription)"
+                        }
+                    }
+                    .disabled(huaweiUsernameInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || huaweiPasswordInput.isEmpty)
+
+                    if savedHuaweiUsername != nil {
+                        Button("清除已保存账号", role: .destructive) {
+                            KeychainStore.deleteHuaweiLogin()
+                            savedHuaweiUsername = nil
+                            huaweiUsernameInput = ""
+                            huaweiPasswordInput = ""
+                            authMessage = "已清除本机钥匙串保存的华为账号"
+                        }
+                    }
+                }
+                Toggle("无人值守自动填充并登录（凭证过期时后台自动续期）", isOn: $config.autoReloginEnabled)
+                Text("仅保存在本机 macOS 钥匙串（WearBar.HuaweiLogin），仅限 *.huawei.com 登录页自动或一键填充，绝不上传。若触发验证码或二次验证将自动停止并提示手动处理。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("安全") {
                 Toggle("打开健康面板时使用触控 ID（指纹）验证", isOn: $config.requireTouchIDOnOpen)
                     .disabled(!BiometricAuth.canUseBiometrics)
@@ -230,6 +290,36 @@ struct SettingsView: View {
 
     private var displayTab: some View {
         Form {
+            Section("启动") {
+                Toggle("开机自动启动", isOn: $launchAtLoginEnabled)
+                    .onChange(of: launchAtLoginEnabled) { _, newValue in
+                        guard newValue != LaunchAtLoginManager.isEnabled else { return }
+                        do {
+                            try LaunchAtLoginManager.setEnabled(newValue)
+                            launchAtLoginMessage = newValue ? "已开启开机自动启动" : "已关闭开机自动启动"
+                        } catch {
+                            launchAtLoginEnabled = LaunchAtLoginManager.isEnabled
+                            launchAtLoginMessage = "设置失败：\(error.localizedDescription)"
+                        }
+                    }
+
+                if LaunchAtLoginManager.requiresApproval {
+                    HStack {
+                        Text("请在系统设置 → 通用 → 登录项与扩展中允许 WearBar 开机启动")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("打开登录项设置") {
+                            LaunchAtLoginManager.openLoginItemsSettings()
+                        }
+                    }
+                } else if let launchAtLoginMessage {
+                    Text(launchAtLoginMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section("菜单栏显示") {
                 Picker("展示内容", selection: $config.menuBarDisplayMode) {
                     ForEach(MenuBarDisplayMode.allCases) { mode in
@@ -240,5 +330,8 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            launchAtLoginEnabled = LaunchAtLoginManager.isEnabled
+        }
     }
 }

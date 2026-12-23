@@ -18,11 +18,27 @@ public enum KeychainError: LocalizedError {
     }
 }
 
+public struct HuaweiLoginCredentials: Codable, Equatable {
+    public let username: String
+    public let password: String
+
+    public init(username: String, password: String) {
+        self.username = username
+        self.password = password
+    }
+
+    public var isValid: Bool {
+        !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+}
+
 public enum KeychainStore {
     private static let wearBarHTCService = "WearBar.HTC"
     private static let wearBarHTCAccount = "local"
     private static let legacyHTCService = "HuaweiTrainingCampMCP"
     private static let legacyHTCAccount = "local"
+    private static let huaweiLoginService = "WearBar.HuaweiLogin"
+    private static let huaweiLoginAccount = "local"
     private static let cloudTokenService = "WearBar.CloudToken"
     private static let cloudTokenAccount = "default"
     private static let allowedHeaders: Set<String> = [
@@ -81,6 +97,37 @@ public enum KeychainStore {
             return nil
         }
         return creds
+    }
+
+    // MARK: - Huawei Account Login (Local Autofill Only)
+
+    public static func saveHuaweiLogin(_ credentials: HuaweiLoginCredentials) throws {
+        let trimmed = HuaweiLoginCredentials(
+            username: credentials.username.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: credentials.password
+        )
+        guard trimmed.isValid else {
+            throw KeychainError.invalidPayload
+        }
+        let data = try JSONEncoder().encode(trimmed)
+        try upsertGenericPassword(
+            service: huaweiLoginService,
+            account: huaweiLoginAccount,
+            data: data
+        )
+    }
+
+    public static func loadHuaweiLogin() -> HuaweiLoginCredentials? {
+        guard let data = readGenericPassword(service: huaweiLoginService, account: huaweiLoginAccount),
+              let creds = try? JSONDecoder().decode(HuaweiLoginCredentials.self, from: data),
+              creds.isValid else {
+            return nil
+        }
+        return creds
+    }
+
+    public static func deleteHuaweiLogin() {
+        deleteGenericPassword(service: huaweiLoginService, account: huaweiLoginAccount)
     }
 
     // MARK: - Cloud Sync Token

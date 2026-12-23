@@ -290,4 +290,34 @@ final class HTCParserTests: XCTestCase {
         XCTAssertEqual(delta.activities.map(\.activityID), ["new-act"])
         XCTAssertEqual(delta.dailyMetrics.map(\.day), ["2025-12-22"])
     }
+
+    func testHuaweiLoginCredentialsValidationAndCodable() throws {
+        XCTAssertFalse(HuaweiLoginCredentials(username: "", password: "secret").isValid)
+        XCTAssertFalse(HuaweiLoginCredentials(username: "   ", password: "secret").isValid)
+        XCTAssertFalse(HuaweiLoginCredentials(username: "user@example.com", password: "").isValid)
+
+        let original = HuaweiLoginCredentials(username: "18800000000", password: "test-password")
+        XCTAssertTrue(original.isValid)
+
+        let encoded = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(HuaweiLoginCredentials.self, from: encoded)
+        XCTAssertEqual(decoded, original)
+    }
+
+    func testGreetingHelperTimeBuckets() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        func dateAt(hour: Int) -> Date {
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: hour, minute: 0))!
+        }
+
+        XCTAssertEqual(GreetingHelper.greeting(username: "Jun", date: dateAt(hour: 7), calendar: calendar), "早上好，Jun")
+        XCTAssertEqual(GreetingHelper.greeting(username: "Jun", date: dateAt(hour: 10), calendar: calendar), "上午好，Jun")
+        XCTAssertEqual(GreetingHelper.greeting(username: "Jun", date: dateAt(hour: 12), calendar: calendar), "中午好，Jun")
+        XCTAssertEqual(GreetingHelper.greeting(username: "Jun", date: dateAt(hour: 15), calendar: calendar), "下午好，Jun")
+        XCTAssertEqual(GreetingHelper.greeting(username: "Jun", date: dateAt(hour: 21), calendar: calendar), "晚上好，Jun")
+        XCTAssertEqual(GreetingHelper.greeting(username: "Jun", date: dateAt(hour: 23), calendar: calendar), "夜深了，Jun")
+        XCTAssertEqual(GreetingHelper.greeting(username: "Jun", date: dateAt(hour: 2), calendar: calendar), "夜深了，Jun")
+        XCTAssertEqual(GreetingHelper.greeting(username: "   ", date: dateAt(hour: 9), calendar: calendar), "上午好")
+    }
 }

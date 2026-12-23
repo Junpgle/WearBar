@@ -446,7 +446,17 @@ struct PopoverView: View {
             .disabled(store.snapshot == nil || !config.isCloudConfigured || !store.hasCloudToken)
             .help("同步到云端")
 
-            Spacer()
+            Spacer(minLength: 6)
+
+            Text(GreetingHelper.greeting(username: config.displayUsername))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Text("·")
+                .font(.caption)
+                .foregroundStyle(.quaternary)
 
             Button("退出") {
                 NSApp.terminate(nil)

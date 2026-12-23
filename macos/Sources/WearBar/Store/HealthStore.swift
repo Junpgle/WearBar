@@ -39,6 +39,7 @@ public final class HealthStore: ObservableObject {
     @Published public private(set) var analyticsDataset: AnalyticsDataset?
     @Published public private(set) var isLoading = false
     @Published public private(set) var isLoadingAnalytics = false
+    @Published public private(set) var isAutoReloggingIn = false
     @Published public private(set) var authState: AuthState = .missingCredentials
     @Published public private(set) var syncState: SyncState = .idle
     @Published public private(set) var lastSyncSummary: String?
@@ -54,6 +55,8 @@ public final class HealthStore: ObservableObject {
     private var credentials: HTCAuthCredentials?
     private var cloudToken: String = ""
     private var timer: Timer?
+    private var lastAutoReloginAttempt: Date?
+    private var backgroundAuthRunner: BackgroundHTCAuthRunner?
 
     public init(config: AppConfig) {
         self.config = config
@@ -77,6 +80,13 @@ public final class HealthStore: ObservableObject {
     public func saveCloudToken(_ token: String) throws {
         try KeychainStore.saveCloudToken(token)
         self.cloudToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        updateSyncConfigState()
+    }
+
+    public func clearCloudToken() {
+        try? KeychainStore.saveCloudToken("")
+        self.cloudToken = ""
+        self.lastSyncSummary = nil
         updateSyncConfigState()
     }
 
@@ -154,7 +164,7 @@ public final class HealthStore: ObservableObject {
         self.authState = .missingCredentials
     }
 
-    public func refreshAll(andSync: Bool = true) async {
+    public func refreshAll(andSync: Bool = true, allowAutoRelogin: Bool = true) async {
         guard let creds = credentials, creds.isValid else {
             authState = .missingCredentials
             return
@@ -163,7 +173,7 @@ public final class HealthStore: ObservableObject {
 
         isLoading = true
         lastError = nil
-        defer { isLoading = false }
+        var shouldRetryAfterRelogin = false
 
         let client = HTCClient(credentials: creds)
         let tzOffset = HTCClient.localTimezoneOffset()
@@ -294,10 +304,42 @@ public final class HealthStore: ObservableObject {
                 await syncNow()
             }
         } catch HTCError.unauthorized {
-            self.authState = .expired401
-            self.lastError = HTCError.unauthorized.errorDescription
+            let cooldownElapsed = lastAutoReloginAttempt.map { Date().timeIntervalSince($0) > 600 } ?? true
+            if allowAutoRelogin,
+               config.autoReloginEnabled,
+               !isAutoReloggingIn,
+               cooldownElapsed,
+               let loginCreds = KeychainStore.loadHuaweiLogin() {
+                lastAutoReloginAttempt = Date()
+                isAutoReloggingIn = true
+                lastError = "华为凭证已过期，正在后台自动重新登录…"
+                let fallbackURL = URL(string: "https://health.cloud.huawei.com/TrainingCamp#/dashboard")!
+                let startURL = URL(string: savedPageURL ?? config.authStartURL) ?? fallbackURL
+                let runner = BackgroundHTCAuthRunner()
+                backgroundAuthRunner = runner
+                let freshCreds = await runner.attemptAutoLogin(
+                    startURL: startURL,
+                    credentials: loginCreds
+                )
+                backgroundAuthRunner = nil
+                isAutoReloggingIn = false
+                if let freshCreds, (try? saveCredentials(freshCreds)) != nil {
+                    shouldRetryAfterRelogin = true
+                } else {
+                    self.authState = .expired401
+                    self.lastError = "后台自动登录未完成（可能需要验证码或手动登录），请打开网页授权"
+                }
+            } else {
+                self.authState = .expired401
+                self.lastError = HTCError.unauthorized.errorDescription
+            }
         } catch {
             self.lastError = error.localizedDescription
+        }
+
+        isLoading = false
+        if shouldRetryAfterRelogin {
+            await refreshAll(andSync: andSync, allowAutoRelogin: false)
         }
     }
 
@@ -429,7 +471,7 @@ public final class HealthStore: ObservableObject {
             return
         }
         guard !cloudToken.isEmpty else {
-            syncState = .failed("请先填写 Sync Token")
+            syncState = .failed("请先登录 CDT 账号")
             return
         }
 
