@@ -21,7 +21,6 @@ __pycache__/
 *.db
 *.db-shm
 *.db-wal
-cloud/data/
 
 # OS / Editor
 .DS_Store

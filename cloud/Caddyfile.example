@@ -1,4 +1,0 @@
-# Replace with your domain pointing to the Aliyun ECS public IP.
-wearbar.example.com {
-    reverse_proxy wearbar-cloud:8000
-}

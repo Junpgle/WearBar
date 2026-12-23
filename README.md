@@ -33,7 +33,6 @@ ChatGPT / Claude / 其他 Remote MCP 客户端（调用 query_health）
     - **运动记录**：支持按 `周` / `月` / `年` / `全部` 筛选与每日距离柱状图，**点击任一运动可展开详情面板**查看高频曲线（心率 / 配速 / 步频 / 海拔）、每公里分段配速与配速区间占比
     - **日历**：月视图展示每日运动公里数、睡眠分、静息心率徽标；点击任意日期查看当日睡眠/心率/HRV/负荷与运动详情
   - **授权与云同步**：内置 `WKWebView` 授权窗口（默认打开 `https://health.cloud.huawei.com/TrainingCamp#/dashboard`），**并自动导入本机 `HuaweiTrainingCampMCP` 钥匙串凭证**；云同步地址内置固定为 `https://api-cdt.junpgle.dev`，直接使用 CDT 账号登录（邮箱 + 密码 + Turnstile 人机验证）即可同步
-- `cloud/` — 可选/历史独立的自托管后端（FastAPI + SQLite WAL + FastMCP Streamable HTTP），保留供独立部署场景参考，默认流程不再依赖
 
 ---
 
@@ -82,9 +81,9 @@ WearBar 直接复用 CDT-server 的账号体系、OAuth 2.1 与 `/mcp` 端点：
 
 ---
 
-## 5. 可选：独立自托管后端（`cloud/`）
+## 免责声明
 
-`cloud/` 目录保留了早期独立的 FastAPI + SQLite + FastMCP 部署实现（`/health`、`POST /api/v1/sync`、`GET /api/v1/status`、`/mcp/`，使用独立的 `WEARBAR_SYNC_TOKEN` 与 `WEARBAR_MCP_TOKEN`）。如需脱离 CDT-server 自行部署，可参考 `cloud/docker-compose.yml` 与 `cloud/Caddyfile.example`。
+本项目为个人独立开源项目，与**华为技术有限公司（Huawei Technologies Co., Ltd.）**及**华为运动健康（Huawei Health）**没有任何关联、合作、赞助或官方授权关系。文中提及的“华为”、“Huawei”及相关产品名称均仅用于说明兼容性与数据来源，其商标与权利归各自所有者所有。
 
 ---
 
