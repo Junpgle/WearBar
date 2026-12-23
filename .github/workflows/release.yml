@@ -160,11 +160,11 @@ jobs:
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$DMG" "$ZIP" "$SUMS" --clobber
-            gh release edit "$TAG" --notes-file "$NOTES_FILE" "${EXTRA_ARGS[@]}"
+            gh release edit "$TAG" --notes-file "$NOTES_FILE" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
           else
             gh release create "$TAG" "$DMG" "$ZIP" "$SUMS" \
               --title "WearBar ${TAG}" \
               --generate-notes \
               --notes-file "$NOTES_FILE" \
-              "${EXTRA_ARGS[@]}"
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
           fi
