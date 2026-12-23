@@ -105,6 +105,29 @@ WearBar 直接复用 CDT-server 的账号体系、OAuth 2.1 与 `/mcp` 端点：
 
 ---
 
+## 自动发布与打 Tag
+
+仓库已配置本地一键打 Tag 脚本与 GitHub Actions 自动构建发布工作流（`macos-26`）：
+
+- **方式一：本地一键打 Tag 并触发发布**
+  ```bash
+  ./scripts/release.sh 0.1.0 --push
+  ```
+  脚本会自动运行 `swift test`、更新 `VERSION`、创建附注 Tag（`v0.1.0`）并推送到 `origin`，随后自动触发 GitHub Actions 的 `Release` 工作流（支持 `--dry-run` 预演）。
+- **方式二：GitHub Actions 手动触发**
+  打开仓库 `Actions → Release → Run workflow`，填写版本号（如 `0.1.0`）即可自动打 Tag、测试、打包并发布。
+- **发布产物**
+  - `WearBar-<version>-arm64.dmg`（内含 `Applications` 快捷方式）
+  - `WearBar-<version>-arm64.zip`
+  - `SHA256SUMS.txt`
+  - 默认若未配置签名证书 Secrets（`MACOS_CERT_P12_BASE64` / `MACOS_CERT_PASSWORD` / `MACOS_CODESIGN_IDENTITY`），会自动回退为 ad-hoc 签名；首次打开若系统提示无法验证开发者，可执行：
+    ```bash
+    xattr -cr /Applications/WearBar.app
+    ```
+- **CI 检查**：`.github/workflows/ci.yml` 会在 `main` 分支的 `macos/**` 变更与 PR 时自动运行 `swift test`。
+
+---
+
 ## 参考与致谢
 
 - [yinxu-xiong/huawei-training-camp-mcp-connector](https://github.com/yinxu-xiong/huawei-training-camp-mcp-connector)（`HuaweiTrainingCampMCP`）：华为运动健康训练营 Web API 协议、数据解析及本机 Keychain 凭证格式参考该项目。

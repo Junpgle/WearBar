@@ -2,16 +2,49 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$ROOT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "Building WearBar (release)..."
+PACKAGE_RELEASE="${PACKAGE_RELEASE:-0}"
+for arg in "$@"; do
+    case "$arg" in
+        --package)
+            PACKAGE_RELEASE=1
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--package]"
+            echo "Env: APP_VERSION, APP_BUILD, CODESIGN_IDENTITY, PACKAGE_RELEASE=1"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ -z "${APP_VERSION:-}" ]]; then
+    if [[ -f "$REPO_ROOT/VERSION" ]]; then
+        APP_VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
+    else
+        APP_VERSION="0.1.0"
+    fi
+fi
+APP_VERSION="${APP_VERSION#v}"
+
+if [[ -z "${APP_BUILD:-}" ]]; then
+    APP_BUILD="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo "1")"
+fi
+
+echo "Building WearBar v${APP_VERSION} (build ${APP_BUILD}, release)..."
 SDK_PATH="$(xcrun --show-sdk-path)"
 swift build -c release \
     -Xswiftc -sdk -Xswiftc "$SDK_PATH" \
     -Xswiftc -target -Xswiftc arm64-apple-macosx26.0 \
     -Xlinker -platform_version -Xlinker macos -Xlinker 26.0 -Xlinker 26.0
 
-APP_DIR="$ROOT_DIR/dist/WearBar.app"
+DIST_DIR="$ROOT_DIR/dist"
+APP_DIR="$DIST_DIR/WearBar.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 BIN_PATH="$ROOT_DIR/.build/release/WearBar"
@@ -22,7 +55,7 @@ mkdir -p "$MACOS_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/WearBar"
 chmod +x "$MACOS_DIR/WearBar"
 
-cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
+cat > "$CONTENTS_DIR/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -38,9 +71,9 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${APP_BUILD}</string>
     <key>LSMinimumSystemVersion</key>
     <string>26.0</string>
     <key>LSUIElement</key>
@@ -61,11 +94,40 @@ if [[ -z "$SIGN_ID" ]]; then
 fi
 
 if [[ -n "$SIGN_ID" ]]; then
-    codesign --force --sign "$SIGN_ID" "$APP_DIR"
-    echo "Signed WearBar.app with Apple Development identity."
+    codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+    echo "Signed WearBar.app with identity: $SIGN_ID"
 else
-    codesign --force --sign - "$APP_DIR"
-    echo "Ad-hoc signed WearBar.app (no Apple Development identity found)."
+    codesign --force --deep --sign - "$APP_DIR"
+    echo "Ad-hoc signed WearBar.app (no signing identity found)."
 fi
 
 codesign --verify --verbose=2 "$APP_DIR"
+
+if [[ "$PACKAGE_RELEASE" == "1" ]]; then
+    ZIP_NAME="WearBar-${APP_VERSION}-arm64.zip"
+    DMG_NAME="WearBar-${APP_VERSION}-arm64.dmg"
+    ZIP_PATH="$DIST_DIR/$ZIP_NAME"
+    DMG_PATH="$DIST_DIR/$DMG_NAME"
+    SUMS_PATH="$DIST_DIR/SHA256SUMS.txt"
+
+    rm -f "$ZIP_PATH" "$DMG_PATH" "$SUMS_PATH"
+
+    echo "Packaging $ZIP_NAME..."
+    ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$ZIP_PATH"
+
+    echo "Packaging $DMG_NAME..."
+    STAGING_DIR="$(mktemp -d "${TMPDIR:-/tmp}/wearbar-dmg.XXXXXX")"
+    trap 'rm -rf "$STAGING_DIR"' EXIT
+    cp -R "$APP_DIR" "$STAGING_DIR/WearBar.app"
+    ln -s /Applications "$STAGING_DIR/Applications"
+    hdiutil create -volname "WearBar" -srcfolder "$STAGING_DIR" -ov -format UDZO "$DMG_PATH"
+
+    echo "Generating SHA256SUMS.txt..."
+    (
+        cd "$DIST_DIR"
+        shasum -a 256 "$DMG_NAME" "$ZIP_NAME" > SHA256SUMS.txt
+    )
+
+    echo "Release artifacts:"
+    ls -lh "$DMG_PATH" "$ZIP_PATH" "$SUMS_PATH"
+fi
