@@ -6,7 +6,11 @@ struct SettingsView: View {
     @ObservedObject var config: AppConfig
     @Environment(\.openWindow) private var openWindow
 
+    @State private var emailInput: String = ""
+    @State private var passwordInput: String = ""
     @State private var tokenInput: String = ""
+    @State private var isLoggingIn = false
+    @State private var showTurnstileSheet = false
     @State private var testStatus: String?
     @State private var authMessage: String?
 
@@ -14,7 +18,7 @@ struct SettingsView: View {
         TabView {
             cloudTab
                 .tabItem {
-                    Label("云同步 & MCP", systemImage: "icloud")
+                    Label("CDT 云同步", systemImage: "icloud")
                 }
 
             authTab
@@ -28,25 +32,46 @@ struct SettingsView: View {
                 }
         }
         .padding(16)
-        .frame(width: 480, height: 340)
+        .frame(width: 500, height: 420)
         .onAppear {
             tokenInput = store.currentCloudToken()
+        }
+        .sheet(isPresented: $showTurnstileSheet) {
+            CDTTurnstileSheet(baseURL: config.cloudBaseURL) { token in
+                loginCDT(turnstileToken: token)
+            }
         }
     }
 
     private var cloudTab: some View {
         Form {
-            Section("阿里云后端") {
-                TextField("服务地址 (HTTPS)", text: $config.cloudBaseURL, prompt: Text("https://wearbar.example.com"))
+            Section("CDT-server 地址") {
+                TextField("服务地址 (HTTPS)", text: $config.cloudBaseURL, prompt: Text("https://your-cdt-domain.com"))
                     .onChange(of: config.cloudBaseURL) { _, _ in
                         store.updateSyncConfigState()
                     }
-                SecureField("Sync Bearer Token", text: $tokenInput, prompt: Text("与服务器 WEARBAR_SYNC_TOKEN 一致"))
+                Text("直接复用 CDT-server 的账号体系、OAuth 2.1 与 /mcp 端点；同步后 ChatGPT 调用 query_health 即可读取健康数据。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("方式一：CDT 账号登录") {
+                TextField("邮箱", text: $emailInput, prompt: Text("name@example.com"))
+                SecureField("密码（仅用于获取 JWT，不保存）", text: $passwordInput)
+                Button(isLoggingIn ? "登录中…" : "登录并获取凭证") {
+                    testStatus = nil
+                    showTurnstileSheet = true
+                }
+                .disabled(isLoggingIn || !config.isCloudConfigured || emailInput.isEmpty || passwordInput.isEmpty)
+            }
+
+            Section("方式二：手动填写 Token（JWT 或读写 cdt_mcp_…）") {
+                SecureField("Bearer Token", text: $tokenInput, prompt: Text("JWT 或带 health 权限的读写 cdt_mcp_ Token"))
                 HStack {
                     Button("保存 Token") {
                         do {
                             try store.saveCloudToken(tokenInput)
-                            testStatus = "Token 已安全保存到 macOS 钥匙串"
+                            testStatus = "凭证已安全保存到 macOS 钥匙串"
                         } catch {
                             testStatus = "保存失败：\(error.localizedDescription)"
                         }
@@ -55,7 +80,7 @@ struct SettingsView: View {
                         Task {
                             do {
                                 let ok = try await CloudSyncClient.checkHealth(baseURL: config.cloudBaseURL)
-                                testStatus = ok ? "连接成功 (/health 返回 200)" : "服务返回异常状态"
+                                testStatus = ok ? "CDT-server 连接成功" : "服务返回异常状态"
                             } catch {
                                 testStatus = error.localizedDescription
                             }
@@ -66,7 +91,7 @@ struct SettingsView: View {
                             try? store.saveCloudToken(tokenInput)
                             await store.syncNow()
                             if case .synced = store.syncState {
-                                testStatus = "云端同步成功"
+                                testStatus = "已同步到 CDT-server"
                             } else if case .failed(let msg) = store.syncState {
                                 testStatus = "同步失败：\(msg)"
                             }
@@ -82,7 +107,7 @@ struct SettingsView: View {
             }
 
             Section("自动同步") {
-                Toggle("刷新后自动推送至阿里云", isOn: $config.autoSyncEnabled)
+                Toggle("刷新后自动同步至 CDT-server", isOn: $config.autoSyncEnabled)
                 Picker("刷新间隔", selection: $config.refreshIntervalMinutes) {
                     Text("15 分钟").tag(15)
                     Text("30 分钟").tag(30)
@@ -95,6 +120,36 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func loginCDT(turnstileToken: String? = nil) {
+        isLoggingIn = true
+        testStatus = nil
+        let baseURL = config.cloudBaseURL
+        let email = emailInput
+        let password = passwordInput
+        Task {
+            do {
+                let result = try await CloudSyncClient.loginToCDT(
+                    baseURL: baseURL,
+                    email: email,
+                    password: password,
+                    turnstileToken: turnstileToken
+                )
+                await MainActor.run {
+                    tokenInput = result.token
+                    passwordInput = ""
+                    try? store.saveCloudToken(result.token)
+                    isLoggingIn = false
+                    testStatus = "登录成功（\(result.username ?? email)），凭证已保存至钥匙串"
+                }
+            } catch {
+                await MainActor.run {
+                    isLoggingIn = false
+                    testStatus = error.localizedDescription
+                }
+            }
+        }
     }
 
     private var authTab: some View {
@@ -113,7 +168,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text("华为凭证仅保存在本机 macOS 钥匙串（WearBar.HTC），绝不会上传到阿里云或写入日志。")
+                Text("华为凭证仅保存在本机 macOS 钥匙串（WearBar.HTC），绝不会上传到云端或写入日志。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

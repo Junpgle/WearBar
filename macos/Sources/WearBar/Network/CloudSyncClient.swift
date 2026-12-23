@@ -3,15 +3,18 @@ import Foundation
 public enum CloudSyncError: LocalizedError {
     case invalidBaseURL
     case missingToken
+    case loginFailed(String)
     case httpStatus(Int, String)
     case network(Error)
 
     public var errorDescription: String? {
         switch self {
         case .invalidBaseURL:
-            return "阿里云后端地址无效，请输入完整的 http(s):// URL"
+            return "CDT-server 地址无效，请输入完整的 http(s):// URL"
         case .missingToken:
-            return "请先配置 Sync Bearer Token"
+            return "请先登录 CDT 账号或填写 Token"
+        case .loginFailed(let msg):
+            return "CDT 登录失败：\(msg)"
         case .httpStatus(let code, let detail):
             return detail.isEmpty ? "云同步失败 (HTTP \(code))" : "云同步失败 (HTTP \(code)): \(detail)"
         case .network(let err):
@@ -36,11 +39,18 @@ public enum CloudSyncClient {
         return url
     }
 
+    /// Checks CDT-server root (`GET /`), falling back to `GET /health` for standalone deployments.
     public static func checkHealth(baseURL: String) async throws -> Bool {
         guard let base = normalizeBaseURL(baseURL) else {
             throw CloudSyncError.invalidBaseURL
         }
-        let url = base.appendingPathComponent("health")
+        if (try? await ping(url: base)) == true {
+            return true
+        }
+        return try await ping(url: base.appendingPathComponent("health"))
+    }
+
+    private static func ping(url: URL) async throws -> Bool {
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
         req.timeoutInterval = 10
@@ -53,6 +63,58 @@ public enum CloudSyncClient {
         }
     }
 
+    /// Signs in using an existing CDT-server account and returns the issued session JWT.
+    public static func loginToCDT(
+        baseURL: String,
+        email: String,
+        password: String,
+        turnstileToken: String? = nil
+    ) async throws -> (token: String, username: String?) {
+        guard let base = normalizeBaseURL(baseURL) else {
+            throw CloudSyncError.invalidBaseURL
+        }
+        let url = base.appendingPathComponent("api/auth/login")
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 15
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        var body: [String: Any] = [
+            "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
+            "password": password,
+            "device_id": "wearbar-macos",
+            "device_name": Host.current().localizedName ?? "Mac",
+            "platform": "macos"
+        ]
+        if let token = turnstileToken?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            body["turnstile_token"] = token
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [])
+
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw CloudSyncError.network(error)
+        }
+
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        guard let http = resp as? HTTPURLResponse else {
+            throw CloudSyncError.loginFailed("无效响应")
+        }
+        guard (200..<300).contains(http.statusCode),
+              let token = json?["token"] as? String,
+              !token.isEmpty else {
+            let msg = (json?["error"] as? String) ?? "HTTP \(http.statusCode)"
+            throw CloudSyncError.loginFailed(msg)
+        }
+        let user = json?["user"] as? [String: Any]
+        return (token: token, username: user?["username"] as? String)
+    }
+
+    /// Pushes normalized health data to CDT-server (`POST /api/wearbar/sync`).
+    /// Accepts either a CDT session JWT or a read-write `cdt_mcp_...` token with `health` scope.
     public static func pushSync(
         payload: SyncPayload,
         baseURL: String,
@@ -66,7 +128,7 @@ public enum CloudSyncClient {
             throw CloudSyncError.missingToken
         }
 
-        let url = base.appendingPathComponent("api/v1/sync")
+        let url = base.appendingPathComponent("api/wearbar/sync")
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.timeoutInterval = 20
