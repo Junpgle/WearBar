@@ -7,13 +7,35 @@ struct CalendarTab: View {
     @State private var selectedDayKey: String = HealthFormat.dayKey(Date())
 
     private let weekdayHeaders = ["一", "二", "三", "四", "五", "六", "日"]
-    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 7)
+    private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 7)
 
     var body: some View {
         HStack(spacing: 0) {
-            VStack(spacing: 12) {
-                monthHeader
-                LazyVGrid(columns: gridColumns, spacing: 6) {
+            VStack(alignment: .leading, spacing: 14) {
+                ApplePageHeader(title: "日历", subtitle: monthTitle) {
+                    HStack(spacing: 6) {
+                        Button { shiftMonth(-1) } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .wearBarGlassButton()
+                        .controlSize(.small)
+
+                        Button("今天") {
+                            displayedMonth = Date()
+                            selectedDayKey = HealthFormat.dayKey(Date())
+                        }
+                        .wearBarGlassButton()
+                        .controlSize(.small)
+
+                        Button { shiftMonth(1) } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .wearBarGlassButton()
+                        .controlSize(.small)
+                    }
+                }
+
+                LazyVGrid(columns: gridColumns, spacing: 8) {
                     ForEach(weekdayHeaders, id: \.self) { label in
                         Text(label)
                             .font(.caption.weight(.semibold))
@@ -21,54 +43,29 @@ struct CalendarTab: View {
                             .frame(maxWidth: .infinity)
                     }
                 }
-                LazyVGrid(columns: gridColumns, spacing: 6) {
-                    ForEach(Array(calendarCells.enumerated()), id: \.offset) { _, date in
-                        if let date {
-                            dayCell(date)
-                        } else {
-                            Color.clear.frame(height: 78)
+
+                WearBarGlassGroup(spacing: 8) {
+                    LazyVGrid(columns: gridColumns, spacing: 8) {
+                        ForEach(Array(calendarCells.enumerated()), id: \.offset) { _, date in
+                            if let date {
+                                dayCell(date)
+                            } else {
+                                Color.clear.frame(height: 82)
+                            }
                         }
                     }
                 }
+
                 Spacer()
             }
-            .padding(18)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
 
             Divider()
 
             dayInspector
-                .frame(width: 340)
-        }
-    }
-
-    private var monthHeader: some View {
-        HStack {
-            Text(monthTitle)
-                .font(.title2.weight(.bold))
-            Spacer()
-            Button {
-                shiftMonth(-1)
-            } label: {
-                Image(systemName: "chevron.left")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-
-            Button("今天") {
-                displayedMonth = Date()
-                selectedDayKey = HealthFormat.dayKey(Date())
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-
-            Button {
-                shiftMonth(1)
-            } label: {
-                Image(systemName: "chevron.right")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+                .frame(width: 330)
         }
     }
 
@@ -86,14 +83,14 @@ struct CalendarTab: View {
 
     private var calendarCells: [Date?] {
         var cal = Calendar(identifier: .gregorian)
-        cal.firstWeekday = 2 // Monday
+        cal.firstWeekday = 2
         guard let monthInterval = cal.dateInterval(of: .month, for: displayedMonth),
               let daysRange = cal.range(of: .day, in: .month, for: displayedMonth) else {
             return []
         }
         let firstDay = monthInterval.start
         let weekday = cal.component(.weekday, from: firstDay)
-        let leadingEmpty = (weekday + 5) % 7 // Monday = 0, Sunday = 6
+        let leadingEmpty = (weekday + 5) % 7
 
         var cells: [Date?] = Array(repeating: nil, count: leadingEmpty)
         for dayOffset in 0..<daysRange.count {
@@ -119,27 +116,27 @@ struct CalendarTab: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text("\(dayNum)")
-                        .font(.caption.weight(isToday ? .bold : .medium))
+                        .font(.caption.weight(isToday ? .bold : .semibold))
                         .foregroundStyle(isToday ? .white : .primary)
-                        .padding(.horizontal, isToday ? 5 : 0)
-                        .padding(.vertical, isToday ? 1 : 0)
-                        .background(isToday ? Color.orange : Color.clear, in: Capsule())
+                        .padding(.horizontal, isToday ? 6 : 0)
+                        .padding(.vertical, isToday ? 2 : 0)
+                        .background(isToday ? Color.orange.gradient : Color.clear.gradient, in: Capsule())
                     Spacer()
                 }
                 if distKm > 0 {
                     Text(String(format: "%.1f km", distKm))
-                        .font(.caption2.monospacedDigit())
-                        .padding(.horizontal, 4)
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Color.orange.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+                        .background(Color.orange.opacity(0.16), in: Capsule())
                         .foregroundStyle(.orange)
                 }
                 if let score = sleep?.sleepScore {
                     Text("眠 \(score)")
-                        .font(.caption2.monospacedDigit())
-                        .padding(.horizontal, 4)
+                        .font(.caption2.weight(.medium).monospacedDigit())
+                        .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .background(Color.indigo.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+                        .background(Color.indigo.opacity(0.16), in: Capsule())
                         .foregroundStyle(.indigo)
                 }
                 if let bpm = rhr?.avg {
@@ -149,15 +146,12 @@ struct CalendarTab: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
-            .background(
-                isSelected ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor),
-                in: RoundedRectangle(cornerRadius: 8)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(isSelected ? Color.accentColor : Color.primary.opacity(0.06), lineWidth: isSelected ? 1.5 : 1)
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+            .wearBarGlassCard(
+                cornerRadius: 14,
+                tint: isSelected ? Color.accentColor.opacity(0.22) : nil,
+                interactive: true
             )
         }
         .buttonStyle(.plain)
@@ -167,7 +161,7 @@ struct CalendarTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Text(selectedDayKey)
-                    .font(.title3.weight(.bold).monospacedDigit())
+                    .font(.title2.weight(.bold).monospacedDigit())
 
                 if let sleep = sleepRecord(forDay: selectedDayKey) {
                     DashCard(title: "睡眠", icon: "bed.double.fill", accent: .indigo, trailing: sleep.sleepScore.map { "\($0) 分" }) {
@@ -208,7 +202,7 @@ struct CalendarTab: View {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(act.activityTypeName)
-                                                .font(.subheadline.weight(.medium))
+                                                .font(.subheadline.weight(.semibold))
                                                 .foregroundStyle(.primary)
                                             Text("\(HealthFormat.distanceKm(act.distance)) · \(HealthFormat.activeDuration(act.activeTimeMs))")
                                                 .font(.caption2.monospacedDigit())
@@ -227,21 +221,22 @@ struct CalendarTab: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(18)
         }
     }
 
     private func inspectorTile(_ title: String, _ value: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.caption2)
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(color)
             Text(value)
-                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .monospacedDigit()
         }
-        .padding(8)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+        .wearBarGlassCard(cornerRadius: 14)
     }
 
     private func activities(forDay key: String) -> [ActivityRecord] {

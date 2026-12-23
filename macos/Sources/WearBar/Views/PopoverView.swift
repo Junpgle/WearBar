@@ -6,99 +6,97 @@ struct PopoverView: View {
     @ObservedObject var config: AppConfig
     @Environment(\.openWindow) private var openWindow
 
+    private let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            headerSection
+        WearBarGlassGroup(spacing: 10) {
+            VStack(alignment: .leading, spacing: 11) {
+                headerSection
 
-            if store.authState != .authenticated {
-                authBanner
-            }
-
-            if let error = store.lastError, store.authState == .authenticated {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.circle.fill")
-                        .foregroundStyle(.orange)
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                if store.authState != .authenticated {
+                    authBanner
                 }
-                .padding(8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-            }
 
-            if let snap = store.snapshot {
-                sleepCard(snap.latestSleep)
-                recoveryGrid(snap)
-                compactMetricsStrip(snap)
-                if !snap.activities.isEmpty {
-                    recentActivitiesCard(Array(snap.activities.prefix(3)))
-                }
-            } else if store.authState == .authenticated {
-                VStack(spacing: 8) {
-                    if store.isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("正在从华为运动健康拉取数据…")
+                if let error = store.lastError, store.authState == .authenticated {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(.orange)
+                        Text(error)
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else {
-                        Text("暂无数据，请点击右上角刷新")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                     }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .wearBarGlassCard(cornerRadius: 14, tint: .orange.opacity(0.18))
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 24)
-            }
 
-            Divider()
-            footerSection
+                if let snap = store.snapshot {
+                    sleepCard(snap.latestSleep)
+                    recoveryGrid(snap)
+                    compactMetricsStrip(snap)
+                    if !snap.activities.isEmpty {
+                        recentActivitiesCard(Array(snap.activities.prefix(2)))
+                    }
+                } else if store.authState == .authenticated {
+                    VStack(spacing: 8) {
+                        if store.isLoading {
+                            ProgressView().controlSize(.small)
+                            Text("正在从华为运动健康拉取数据…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("暂无数据，请点击右上角刷新")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+                }
+
+                Divider().opacity(0.45)
+                footerSection
+            }
         }
         .padding(14)
-        .frame(width: 372)
+        .frame(width: 368)
+        .background(LiquidGlassAmbientBackground())
     }
 
     // MARK: - Header
 
     private var headerSection: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.pink.gradient)
+                    .frame(width: 26, height: 26)
+                Image(systemName: "heart.text.square.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 6) {
                     Text("WearBar")
-                        .font(.headline)
+                        .font(.subheadline.weight(.bold))
                     syncBadge
                 }
                 if let fetched = store.snapshot?.fetchedAt {
                     Text("更新于 \(HealthFormat.shortTime(fetched))")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                } else {
-                    Text("今日健康状态")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
 
-            Button {
-                store.selectedDashboardTab = .overview
-                openWindowAndActivate(id: "dashboard")
-            } label: {
-                Label("完整面板", systemImage: "macwindow")
-                    .font(.caption)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            Spacer()
 
             Button {
                 Task { await store.refreshAll(andSync: config.autoSyncEnabled) }
             } label: {
                 if store.isLoading {
-                    ProgressView()
-                        .controlSize(.small)
-                        .frame(width: 16, height: 16)
+                    ProgressView().controlSize(.small).frame(width: 16, height: 16)
                 } else {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -121,24 +119,33 @@ struct PopoverView: View {
     private var syncBadge: some View {
         switch store.syncState {
         case .synced:
-            Label("已同步", systemImage: "icloud.fill")
-                .font(.caption2)
+            Text("已同步")
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.green)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.green.opacity(0.14), in: Capsule())
         case .syncing:
-            Label("同步中", systemImage: "arrow.triangle.2.circlepath.icloud")
-                .font(.caption2)
+            Text("同步中")
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.blue)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.blue.opacity(0.14), in: Capsule())
         case .failed:
-            Label("同步失败", systemImage: "exclamationmark.icloud")
-                .font(.caption2)
+            Text("同步失败")
+                .font(.caption2.weight(.semibold))
                 .foregroundStyle(.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.orange.opacity(0.14), in: Capsule())
         case .notConfigured:
             Text("仅本地")
-                .font(.caption2)
+                .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background(.secondary.opacity(0.15), in: Capsule())
+                .background(Color.primary.opacity(0.08), in: Capsule())
         case .idle:
             EmptyView()
         }
@@ -148,13 +155,13 @@ struct PopoverView: View {
 
     private var authBanner: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "key.fill")
-                    .foregroundStyle(.orange)
-                Text(store.authState == .expired401 ? "凭证已过期 (401)" : "尚未授权华为运动健康")
-                    .font(.subheadline.weight(.medium))
-            }
-            Text("可一键导入本机 HuaweiTrainingCampMCP 的钥匙串凭证，或打开内置浏览器重新登录。")
+            Label(
+                store.authState == .expired401 ? "凭证已过期 (401)" : "尚未授权华为运动健康",
+                systemImage: "key.fill"
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.orange)
+            Text("可一键导入本机 HuaweiTrainingCampMCP 钥匙串凭证，或打开内置浏览器重新登录。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {
@@ -171,9 +178,10 @@ struct PopoverView: View {
                 .controlSize(.small)
             }
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .background(.orange.opacity(0.12), in: cardShape)
+        .overlay(cardShape.stroke(.orange.opacity(0.25), lineWidth: 0.75))
     }
 
     // MARK: - Sleep Card
@@ -187,24 +195,27 @@ struct PopoverView: View {
                 Spacer()
                 if let eff = sleep?.sleepEfficiencyPercent {
                     Text("效率 \(eff)%")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.indigo)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(.indigo.opacity(0.13), in: Capsule())
                 }
             }
 
             if let sleep {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
                     Text(sleep.sleepScore.map(String.init) ?? "--")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .monospacedDigit()
                     Text("分")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .padding(.leading, -8)
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
+                    VStack(alignment: .trailing, spacing: 1) {
                         Text(HealthFormat.sleepDuration(sleep.totalSleepMinutes))
-                            .font(.headline.monospacedDigit())
-                        Text("\(HealthFormat.shortTime(sleep.fallAsleepTime)) - \(HealthFormat.shortTime(sleep.wakeupTime))")
+                            .font(.subheadline.weight(.bold).monospacedDigit())
+                        Text("\(HealthFormat.shortTime(sleep.fallAsleepTime)) – \(HealthFormat.shortTime(sleep.wakeupTime))")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -213,15 +224,10 @@ struct PopoverView: View {
                 sleepStageBar(sleep)
 
                 HStack(spacing: 12) {
-                    stageLegend(color: .indigo, title: "深睡", minutes: sleep.deepSleepMinutes)
-                    stageLegend(color: .blue, title: "浅睡", minutes: sleep.lightSleepMinutes)
-                    stageLegend(color: .cyan, title: "REM", minutes: sleep.dreamSleepMinutes)
+                    stageLegend(color: Color(red: 0.37, green: 0.36, blue: 0.90), title: "深睡", minutes: sleep.deepSleepMinutes)
+                    stageLegend(color: Color(red: 0.04, green: 0.52, blue: 1.0), title: "浅睡", minutes: sleep.lightSleepMinutes)
+                    stageLegend(color: Color(red: 0.39, green: 0.82, blue: 1.0), title: "REM", minutes: sleep.dreamSleepMinutes)
                     Spacer()
-                    if let wakeups = sleep.wakeupCount {
-                        Text("清醒 \(wakeups) 次")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
                 }
             } else {
                 Text("暂无近期睡眠记录")
@@ -229,8 +235,8 @@ struct PopoverView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .padding(12)
+        .wearBarGlassCard(cornerRadius: 16)
     }
 
     private func sleepStageBar(_ sleep: SleepRecord) -> some View {
@@ -241,14 +247,11 @@ struct PopoverView: View {
 
         return GeometryReader { geo in
             HStack(spacing: 2) {
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(.indigo)
-                    .frame(width: geo.size.width * (deep / total))
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(.blue)
-                    .frame(width: geo.size.width * (light / total))
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(.cyan)
+                Capsule().fill(Color(red: 0.37, green: 0.36, blue: 0.90))
+                    .frame(width: max(4, geo.size.width * (deep / total)))
+                Capsule().fill(Color(red: 0.04, green: 0.52, blue: 1.0))
+                    .frame(width: max(4, geo.size.width * (light / total)))
+                Capsule().fill(Color(red: 0.39, green: 0.82, blue: 1.0))
                     .frame(maxWidth: .infinity)
             }
         }
@@ -308,7 +311,7 @@ struct PopoverView: View {
                 .foregroundStyle(color)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(value)
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text(unit)
                     .font(.caption2)
@@ -318,12 +321,12 @@ struct PopoverView: View {
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
-        .padding(10)
+        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .wearBarGlassCard(cornerRadius: 16)
     }
 
-    // MARK: - Compact Metrics Strip (VO2Max / 跑力 / 指数 / 负荷 / 体重)
+    // MARK: - Compact Metrics Strip
 
     @ViewBuilder
     private func compactMetricsStrip(_ snap: TodaySnapshot) -> some View {
@@ -339,27 +342,28 @@ struct PopoverView: View {
             HStack(spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.offset) { idx, pair in
                     if idx > 0 {
-                        Divider().frame(height: 24)
+                        Divider().frame(height: 24).opacity(0.6)
                     }
                     VStack(spacing: 2) {
                         Text(pair.0)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         Text(pair.1)
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .monospacedDigit()
                     }
                     .frame(maxWidth: .infinity)
                 }
             }
-            .padding(.vertical, 8)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+            .padding(.vertical, 9)
+            .wearBarGlassCard(cornerRadius: 16)
         }
     }
 
-    // MARK: - Recent Activities (Clickable)
+    // MARK: - Recent Activities
 
     private func recentActivitiesCard(_ items: [ActivityRecord]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Label("最近运动", systemImage: "figure.run")
                     .font(.caption.weight(.semibold))
@@ -379,53 +383,62 @@ struct PopoverView: View {
                     store.selectedDashboardTab = .activities
                     openWindowAndActivate(id: "dashboard")
                 } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 9) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.orange.opacity(0.15))
+                                .frame(width: 26, height: 26)
+                            Image(systemName: act.isRunning ? "figure.run" : "flame.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.orange)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text("\(act.activityTypeName) · \(HealthFormat.distanceKm(act.distance))")
-                                .font(.subheadline.weight(.medium).monospacedDigit())
+                                .font(.caption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(.primary)
                             Text(HealthFormat.shortDate(act.startTime))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
                         Spacer()
-                        VStack(alignment: .trailing, spacing: 1) {
-                            Text(HealthFormat.activeDuration(act.activeTimeMs))
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.primary)
-                            Text("配速 \(HealthFormat.pace(act.avgPace)) · ♥\(act.avgHeartRate.map { "\(Int($0.rounded()))" } ?? "--")")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
+                        Text(HealthFormat.activeDuration(act.activeTimeMs))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                         Image(systemName: "chevron.right")
-                            .font(.caption2)
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-
-                if act.id != items.last?.id {
-                    Divider()
-                }
             }
         }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .padding(12)
+        .wearBarGlassCard(cornerRadius: 16)
     }
 
     // MARK: - Footer
 
     private var footerSection: some View {
-        HStack {
+        HStack(spacing: 8) {
+            Button {
+                store.selectedDashboardTab = .overview
+                openWindowAndActivate(id: "dashboard")
+            } label: {
+                Label("打开健康面板", systemImage: "macwindow")
+            }
+            .wearBarGlassButton(prominent: true)
+            .controlSize(.small)
+
             Button {
                 Task { await store.syncNow() }
             } label: {
-                Label("同步到云端", systemImage: "icloud.and.arrow.up")
+                Image(systemName: "icloud.and.arrow.up")
             }
-            .buttonStyle(.bordered)
+            .wearBarGlassButton()
             .controlSize(.small)
             .disabled(store.snapshot == nil || !config.isCloudConfigured || !store.hasCloudToken)
+            .help("同步到云端")
 
             Spacer()
 

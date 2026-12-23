@@ -3,33 +3,67 @@ import SwiftUI
 
 struct DashboardOverviewTab: View {
     @ObservedObject var store: HealthStore
+    @State private var hoveredActivityID: String?
 
-    private let columns = [
-        GridItem(.flexible(), spacing: 14),
-        GridItem(.flexible(), spacing: 14),
-        GridItem(.flexible(), spacing: 14)
-    ]
+    private var headerSubtitle: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy年M月d日 EEEE"
+        let base = f.string(from: Date())
+        if let fetched = store.snapshot?.fetchedAt {
+            return "\(base) · 更新于 \(HealthFormat.shortTime(fetched))"
+        }
+        return base
+    }
 
     var body: some View {
         ScrollView {
             if let snap = store.snapshot {
-                LazyVGrid(columns: columns, spacing: 14) {
-                    recentActivitiesCard(snap)
-                    runningAbilityCard(snap)
-                    trainingIndexCard(snap)
+                VStack(alignment: .leading, spacing: 18) {
+                    ApplePageHeader(title: "仪表盘", subtitle: headerSubtitle)
 
-                    sleepOverviewCard(snap.latestSleep)
-                    restingHRCard(snap.restingHR)
-                    hrvCard(snap.hrv)
+                    // Row 1: Compact Apple Health KPI Strip (4 equal cards, 114pt)
+                    WearBarGlassGroup(spacing: 14) {
+                        HStack(spacing: 14) {
+                            runningAbilityKPICard(snap)
+                            trainingIndexKPICard(snap)
+                            vo2MaxKPICard(snap.bodySnapshot)
+                            weightKPICard(snap.bodySnapshot)
+                        }
+                        .frame(height: 114)
+                    }
 
-                    trainingLoadCard(snap.trainingLoadStats)
-                    vo2AndBodyCard(snap.bodySnapshot)
-                    heartRateZonesCard(snap.bodySnapshot?.heartRateZones)
+                    // Row 2: Sleep & Recovery Hero Charts (3 equal cards, 240pt)
+                    WearBarGlassGroup(spacing: 14) {
+                        HStack(spacing: 14) {
+                            sleepOverviewCard(snap.latestSleep)
+                            restingHRCard(snap.restingHR)
+                            hrvCard(snap.hrv)
+                        }
+                        .frame(height: 240)
+                    }
 
-                    predictionsCard(snap.athleticPerformance)
-                    personalBestsCard(snap.personalBests)
+                    // Row 3: Load Trend, Recent Activities, Predictions (3 equal cards, 224pt)
+                    WearBarGlassGroup(spacing: 14) {
+                        HStack(spacing: 14) {
+                            trainingLoadCard(snap.trainingLoadStats)
+                            recentActivitiesCard(snap)
+                            predictionsCard(snap.athleticPerformance)
+                        }
+                        .frame(height: 224)
+                    }
+
+                    // Row 4: Heart Rate Zones & Personal Bests (2 equal cards, 196pt)
+                    WearBarGlassGroup(spacing: 14) {
+                        HStack(spacing: 14) {
+                            heartRateZonesCard(snap.bodySnapshot?.heartRateZones)
+                            personalBestsCard(snap.personalBests)
+                        }
+                        .frame(height: 196)
+                    }
                 }
-                .padding(18)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 20)
             } else {
                 VStack(spacing: 10) {
                     ProgressView()
@@ -37,12 +71,108 @@ struct DashboardOverviewTab: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, minHeight: 400)
+                .frame(maxWidth: .infinity, minHeight: 420)
             }
         }
     }
 
-    // MARK: - Sleep Timeline Card
+    // MARK: - Row 1: Compact KPI Cards
+
+    private func runningAbilityKPICard(_ snap: TodaySnapshot) -> some View {
+        let perf = snap.athleticPerformance
+        let rankProgress = (perf?.ranking ?? 0) / 100.0
+        return DashCard(
+            title: "跑力指数",
+            icon: "speedometer",
+            accent: .orange,
+            trailing: perf.map(\.runningAbilityGrade)
+        ) {
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(perf?.runningAbility.map { String(format: "%.1f", $0) } ?? "--")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text(perf?.ranking.map { String(format: "超过 %.1f%% 跑者", $0) } ?? "暂无排名")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if perf?.ranking != nil {
+                    MetricRingBadge(progress: rankProgress, color: .orange, lineWidth: 5, size: 36)
+                }
+            }
+        }
+    }
+
+    private func trainingIndexKPICard(_ snap: TodaySnapshot) -> some View {
+        let perf = snap.athleticPerformance
+        return DashCard(
+            title: "训练指数",
+            icon: "gauge.with.dots.needle.67percent",
+            accent: .blue,
+            trailing: perf?.conditionLabel
+        ) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(perf?.condition.map { String(format: "%+.1f", $0) } ?? "--")
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                if let f = perf?.fitness, let fa = perf?.fatigue {
+                    HStack(spacing: 6) {
+                        softTag(String(format: "体能 %.1f", f), color: .cyan)
+                        softTag(String(format: "疲劳 %.1f", fa), color: .purple)
+                    }
+                } else {
+                    Text("暂无体能/疲劳数据")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func vo2MaxKPICard(_ body: BodySnapshot?) -> some View {
+        DashCard(title: "最大摄氧量", icon: "lungs.fill", accent: .mint) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(body?.vo2Max.map(String.init) ?? "--")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text("ml/kg/min")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Text(body?.vo2MaxTime.map { "更新于 \(HealthFormat.shortMonthDay($0))" } ?? "暂无数据")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func weightKPICard(_ body: BodySnapshot?) -> some View {
+        DashCard(
+            title: "体重 & BMI",
+            icon: "scalemass.fill",
+            accent: .cyan,
+            trailing: body?.bmi.map { String(format: "BMI %.1f", $0) }
+        ) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(body?.bodyWeightKg.map { String(format: "%.1f", $0) } ?? "--")
+                        .font(.system(size: 30, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Text("kg")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Text(body?.weightTime.map { "记录于 \(HealthFormat.shortMonthDay($0))" } ?? "暂无记录时间")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // MARK: - Row 2: Sleep & Recovery Hero Charts
 
     private func sleepOverviewCard(_ sleep: SleepRecord?) -> some View {
         DashCard(
@@ -53,15 +183,18 @@ struct DashboardOverviewTab: View {
         ) {
             if let sleep {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(sleep.sleepScore.map(String.init) ?? "--")
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
-                    Text("分")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        Text(sleep.sleepScore.map(String.init) ?? "--")
+                            .font(.system(size: 30, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                        Text("分")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
+                    VStack(alignment: .trailing, spacing: 1) {
                         Text(HealthFormat.sleepDuration(sleep.totalSleepMinutes))
-                            .font(.headline.monospacedDigit())
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
                         Text("\(HealthFormat.shortTime(sleep.fallAsleepTime)) – \(HealthFormat.shortTime(sleep.wakeupTime))")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -76,28 +209,30 @@ struct DashboardOverviewTab: View {
                             y: .value("阶段", sleepStageLabel(frag.state))
                         )
                         .foregroundStyle(sleepStageColor(frag.state))
-                        .clipShape(RoundedRectangle(cornerRadius: 2))
+                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
                     }
                     .chartXAxis {
                         AxisMarks(values: .automatic(desiredCount: 4)) {
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                                .foregroundStyle(Color.primary.opacity(0.06))
                             AxisValueLabel(format: .dateTime.hour().minute())
                                 .font(.caption2)
                         }
                     }
                     .chartYAxis {
                         AxisMarks {
+                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                                .foregroundStyle(Color.primary.opacity(0.05))
                             AxisValueLabel().font(.caption2)
                         }
                     }
-                    .frame(height: 110)
+                    .frame(maxHeight: .infinity)
                 } else {
-                    HStack(spacing: 10) {
-                        Text("深睡 \(sleep.deepSleepMinutes.map { "\($0)m" } ?? "--")")
-                        Text("浅睡 \(sleep.lightSleepMinutes.map { "\($0)m" } ?? "--")")
-                        Text("REM \(sleep.dreamSleepMinutes.map { "\($0)m" } ?? "--")")
+                    HStack(spacing: 8) {
+                        softTag("深睡 \(sleep.deepSleepMinutes.map { "\($0)m" } ?? "--")", color: .indigo)
+                        softTag("浅睡 \(sleep.lightSleepMinutes.map { "\($0)m" } ?? "--")", color: .blue)
+                        softTag("REM \(sleep.dreamSleepMinutes.map { "\($0)m" } ?? "--")", color: .cyan)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
             } else {
                 emptyHint("暂无睡眠记录")
@@ -117,15 +252,13 @@ struct DashboardOverviewTab: View {
 
     private func sleepStageColor(_ state: Int) -> Color {
         switch state {
-        case 1: return .blue
-        case 2: return .indigo
-        case 3: return .cyan
+        case 1: return Color(red: 0.04, green: 0.52, blue: 1.0)
+        case 2: return Color(red: 0.37, green: 0.36, blue: 0.90)
+        case 3: return Color(red: 0.39, green: 0.82, blue: 1.0)
         case 4: return .orange
         default: return .gray
         }
     }
-
-    // MARK: - Resting HR
 
     private func restingHRCard(_ stats: HealthMetricStats?) -> some View {
         let recent = Array((stats?.daily ?? []).suffix(7))
@@ -143,29 +276,45 @@ struct DashboardOverviewTab: View {
             }
             if !recent.isEmpty {
                 Chart(recent) { item in
-                    if let v = item.displayValue, let d = item.parsedDate {
-                        LineMark(x: .value("日期", d), y: .value("bpm", v))
+                    if let v = item.displayValue {
+                        let label = shortDayLabel(item.day)
+                        AreaMark(x: .value("日期", label), y: .value("bpm", v))
+                            .interpolationMethod(.catmullRom)
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [.red.opacity(0.22), .red.opacity(0.0)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        LineMark(x: .value("日期", label), y: .value("bpm", v))
+                            .interpolationMethod(.catmullRom)
                             .foregroundStyle(.red)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        PointMark(x: .value("日期", d), y: .value("bpm", v))
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        PointMark(x: .value("日期", label), y: .value("bpm", v))
                             .foregroundStyle(.red)
-                            .symbolSize(24)
+                            .symbolSize(26)
                     }
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) {
-                        AxisValueLabel(format: .dateTime.month().day()).font(.caption2)
+                .chartYAxis {
+                    AxisMarks {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(Color.primary.opacity(0.06))
+                        AxisValueLabel().font(.caption2)
                     }
                 }
-                .frame(height: 110)
+                .chartXAxis {
+                    AxisMarks {
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 emptyHint("暂无静息心率数据")
             }
         }
     }
-
-    // MARK: - HRV with Personal Baseline Band
 
     private func hrvCard(_ stats: HealthMetricStats?) -> some View {
         let recent = Array((stats?.daily ?? []).suffix(7))
@@ -187,115 +336,53 @@ struct DashboardOverviewTab: View {
             }
             if !recent.isEmpty {
                 Chart(recent) { item in
-                    if let d = item.parsedDate {
-                        if let lo = item.baselineMin, let hi = item.baselineMax {
-                            AreaMark(
-                                x: .value("日期", d),
-                                yStart: .value("下限", lo),
-                                yEnd: .value("上限", hi)
-                            )
-                            .foregroundStyle(.teal.opacity(0.16))
-                        }
-                        if let v = item.displayValue {
-                            LineMark(x: .value("日期", d), y: .value("HRV", v))
-                                .foregroundStyle(.teal)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            PointMark(x: .value("日期", d), y: .value("HRV", v))
-                                .foregroundStyle(.teal)
-                                .symbolSize(24)
-                        }
+                    let label = shortDayLabel(item.day)
+                    if let lo = item.baselineMin, let hi = item.baselineMax {
+                        AreaMark(
+                            x: .value("日期", label),
+                            yStart: .value("下限", lo),
+                            yEnd: .value("上限", hi)
+                        )
+                        .foregroundStyle(.teal.opacity(0.14))
+                    }
+                    if let v = item.displayValue {
+                        LineMark(x: .value("日期", label), y: .value("HRV", v))
+                            .interpolationMethod(.catmullRom)
+                            .foregroundStyle(.teal)
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        PointMark(x: .value("日期", label), y: .value("HRV", v))
+                            .foregroundStyle(.teal)
+                            .symbolSize(26)
                     }
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) {
-                        AxisValueLabel(format: .dateTime.month().day()).font(.caption2)
+                .chartYAxis {
+                    AxisMarks {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(Color.primary.opacity(0.06))
+                        AxisValueLabel().font(.caption2)
                     }
                 }
-                .frame(height: 110)
+                .chartXAxis {
+                    AxisMarks {
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 emptyHint("暂无 HRV 数据")
             }
         }
     }
 
-    // MARK: - Running Ability & Training Index
-
-    private func runningAbilityCard(_ snap: TodaySnapshot) -> some View {
-        let perf = snap.athleticPerformance
-        return DashCard(
-            title: "跑力指数",
-            icon: "speedometer",
-            accent: .orange,
-            trailing: perf.map(\.runningAbilityGrade)
-        ) {
-            if let ra = perf?.runningAbility {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(String(format: "%.1f", ra))
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                    if let rank = perf?.ranking {
-                        Text(String(format: "超过 %.1f%% 跑者", rank))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                if let pts = snap.runningAbilityStats?.daily.suffix(10), !pts.isEmpty {
-                    Chart(Array(pts)) { item in
-                        if let v = item.displayValue, let d = item.parsedDate {
-                            LineMark(x: .value("日期", d), y: .value("跑力", v))
-                                .foregroundStyle(.orange)
-                            PointMark(x: .value("日期", d), y: .value("跑力", v))
-                                .foregroundStyle(.orange)
-                                .symbolSize(18)
-                        }
-                    }
-                    .chartYScale(domain: .automatic(includesZero: false))
-                    .chartXAxis(.hidden)
-                    .frame(height: 70)
-                }
-            } else {
-                emptyHint("暂无跑力指数数据")
-            }
-        }
-    }
-
-    private func trainingIndexCard(_ snap: TodaySnapshot) -> some View {
-        let perf = snap.athleticPerformance
-        return DashCard(
-            title: "训练指数",
-            icon: "gauge.with.dots.needle.67percent",
-            accent: .blue,
-            trailing: perf?.conditionLabel
-        ) {
-            if let perf {
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    Text(perf.condition.map { String(format: "%+.1f", $0) } ?? "--")
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 3) {
-                        Text("体能指数 \(perf.fitness.map { String(format: "%.1f", $0) } ?? "--")")
-                            .font(.caption.monospacedDigit())
-                        Text("疲劳指数 \(perf.fatigue.map { String(format: "%.1f", $0) } ?? "--")")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } else {
-                emptyHint("暂无训练指数数据")
-            }
-        }
-    }
-
-    // MARK: - Training Load
+    // MARK: - Row 3: Load Trend, Recent Activities, Predictions
 
     private func trainingLoadCard(_ stats: HealthMetricStats?) -> some View {
         let recent = Array((stats?.daily ?? []).suffix(7))
         return DashCard(title: "负荷趋势", icon: "flame.fill", accent: .pink, trailing: "近 7 日") {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(stats?.latestDaily?.displayValue.map { String(format: "%.0f", $0) } ?? "--")
-                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("当前负荷")
                     .font(.caption)
@@ -303,71 +390,155 @@ struct DashboardOverviewTab: View {
             }
             if !recent.isEmpty {
                 Chart(recent) { item in
-                    if let v = item.displayValue, let d = item.parsedDate {
-                        LineMark(x: .value("日期", d), y: .value("负荷", v))
+                    if let v = item.displayValue {
+                        let label = shortDayLabel(item.day)
+                        AreaMark(x: .value("日期", label), y: .value("负荷", v))
+                            .interpolationMethod(.catmullRom)
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [.pink.opacity(0.24), .pink.opacity(0.0)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        LineMark(x: .value("日期", label), y: .value("负荷", v))
+                            .interpolationMethod(.catmullRom)
                             .foregroundStyle(.pink)
-                            .lineStyle(StrokeStyle(lineWidth: 2))
-                        AreaMark(x: .value("日期", d), y: .value("负荷", v))
-                            .foregroundStyle(.pink.opacity(0.12))
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        PointMark(x: .value("日期", label), y: .value("负荷", v))
+                            .foregroundStyle(.pink)
+                            .symbolSize(26)
+                    }
+                }
+                .chartYAxis {
+                    AxisMarks {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(Color.primary.opacity(0.06))
+                        AxisValueLabel().font(.caption2)
                     }
                 }
                 .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 4)) {
-                        AxisValueLabel(format: .dateTime.month().day()).font(.caption2)
+                    AxisMarks {
+                        AxisValueLabel().font(.caption2)
                     }
                 }
-                .frame(height: 100)
+                .frame(maxHeight: .infinity)
             } else {
                 emptyHint("暂无训练负荷数据")
             }
         }
     }
 
-    // MARK: - VO2Max & Body Weight
-
-    private func vo2AndBodyCard(_ body: BodySnapshot?) -> some View {
-        DashCard(title: "最大摄氧量 & 体重", icon: "lungs.fill", accent: .mint) {
-            HStack(spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("VO2max")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(body?.vo2Max.map(String.init) ?? "--")
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                    Text("ml/kg/min")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+    private func recentActivitiesCard(_ snap: TodaySnapshot) -> some View {
+        let items = Array(snap.activities.prefix(3))
+        return DashCard(title: "最近运动", icon: "figure.run", accent: .orange, trailing: "查看详情") {
+            if !items.isEmpty {
+                VStack(spacing: 6) {
+                    ForEach(items) { act in
+                        Button {
+                            store.selectedActivityForDetail = act
+                            store.selectedDashboardTab = .activities
+                        } label: {
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.orange.opacity(0.15))
+                                        .frame(width: 30, height: 30)
+                                    Image(systemName: act.isRunning ? "figure.run" : "flame.fill")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(.orange)
+                                }
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text("\(act.activityTypeName) · \(HealthFormat.distanceKm(act.distance))")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(HealthFormat.shortDate(act.startTime))
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(HealthFormat.activeDuration(act.activeTimeMs))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .background(
+                                hoveredActivityID == act.id
+                                    ? Color.primary.opacity(0.06)
+                                    : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { inside in
+                            hoveredActivityID = inside ? act.id : nil
+                        }
+                    }
                 }
-                Divider().frame(height: 54)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("体重 / BMI")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(body?.bodyWeightKg.map { String(format: "%.1f kg", $0) } ?? "--")
-                        .font(.title3.weight(.bold).monospacedDigit())
-                    Text(body?.bmi.map { String(format: "BMI %.1f", $0) } ?? "--")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+            } else {
+                emptyHint("暂无近期运动")
             }
         }
     }
 
-    // MARK: - Heart Rate Zones
+    private func predictionsCard(_ perf: AthleticPerformance?) -> some View {
+        let items: [(String, String, Double)] = [
+            ("5 公里", "km5", 5.0),
+            ("10 公里", "km10", 10.0),
+            ("半程马拉松", "halfMarathon", 21.0975),
+            ("全程马拉松", "marathon", 42.195)
+        ]
+        return DashCard(title: "成绩预测", icon: "timer", accent: .purple) {
+            if let pred = perf?.predictedTimes, !pred.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.1) { idx, entry in
+                        let (label, key, km) = entry
+                        if let sec = pred[key] {
+                            HStack {
+                                Text(label)
+                                    .font(.caption.weight(.medium))
+                                Spacer()
+                                Text(HealthFormat.raceDuration(sec))
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                Text(HealthFormat.pace(sec / km))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.purple)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.purple.opacity(0.12), in: Capsule())
+                                    .frame(width: 56, alignment: .center)
+                            }
+                            .padding(.vertical, 7)
+                            if idx < items.count - 1 {
+                                Divider().opacity(0.5)
+                            }
+                        }
+                    }
+                }
+            } else {
+                emptyHint("暂无预测成绩")
+            }
+        }
+    }
+
+    // MARK: - Row 4: Heart Rate Zones & Personal Bests
 
     private func heartRateZonesCard(_ zones: HeartRateZones?) -> some View {
-        DashCard(title: "心率区间", icon: "heart.circle", accent: .red, trailing: zones?.maxHR.map { "最大 \($0) bpm" }) {
+        DashCard(title: "心率区间", icon: "heart.circle.fill", accent: .red, trailing: zones?.maxHR.map { "最大 \($0) bpm" }) {
             if let rows = zones?.zoneRows, !rows.isEmpty {
-                VStack(spacing: 6) {
+                VStack(spacing: 8) {
                     ForEach(rows, id: \.name) { row in
-                        HStack {
-                            Circle()
-                                .fill(zoneColor(row.colorName))
-                                .frame(width: 8, height: 8)
+                        HStack(spacing: 10) {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(zoneColor(row.colorName).gradient)
+                                .frame(width: 14, height: 8)
                             Text(row.name)
-                                .font(.caption)
+                                .font(.caption.weight(.medium))
                             Spacer()
                             Text("\(row.range) bpm")
                                 .font(.caption.monospacedDigit())
@@ -391,58 +562,29 @@ struct DashboardOverviewTab: View {
         }
     }
 
-    // MARK: - Predictions
-
-    private func predictionsCard(_ perf: AthleticPerformance?) -> some View {
-        let items: [(String, String, Double)] = [
-            ("5 公里", "km5", 5.0),
-            ("10 公里", "km10", 10.0),
-            ("半程马拉松", "halfMarathon", 21.0975),
-            ("全程马拉松", "marathon", 42.195)
-        ]
-        return DashCard(title: "成绩预测", icon: "timer", accent: .purple) {
-            if let pred = perf?.predictedTimes, !pred.isEmpty {
-                VStack(spacing: 6) {
-                    ForEach(items, id: \.1) { label, key, km in
-                        if let sec = pred[key] {
-                            HStack {
-                                Text(label).font(.caption)
-                                Spacer()
-                                Text(HealthFormat.raceDuration(sec))
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                Text(HealthFormat.pace(sec / km))
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 52, alignment: .trailing)
-                            }
-                        }
-                    }
-                }
-            } else {
-                emptyHint("暂无预测成绩")
-            }
-        }
-    }
-
-    // MARK: - Personal Bests
-
     private func personalBestsCard(_ bests: [PersonalBest]) -> some View {
         DashCard(title: "个人最佳 (PB)", icon: "trophy.fill", accent: .yellow) {
             if !bests.isEmpty {
-                VStack(spacing: 6) {
-                    ForEach(bests.prefix(5)) { pb in
+                VStack(spacing: 0) {
+                    ForEach(Array(bests.prefix(4).enumerated()), id: \.element.id) { idx, pb in
                         HStack {
                             Text(pb.localizedName)
-                                .font(.caption)
+                                .font(.caption.weight(.medium))
                             Spacer()
                             Text(pb.formattedValue)
-                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .font(.caption.weight(.bold).monospacedDigit())
                             if let d = pb.startTime {
                                 Text(HealthFormat.shortMonthDay(d))
-                                    .font(.caption2)
+                                    .font(.caption2.monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 44, alignment: .trailing)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.primary.opacity(0.06), in: Capsule())
                             }
+                        }
+                        .padding(.vertical, 6)
+                        if idx < min(bests.count, 4) - 1 {
+                            Divider().opacity(0.5)
                         }
                     }
                 }
@@ -452,50 +594,25 @@ struct DashboardOverviewTab: View {
         }
     }
 
-    // MARK: - Recent Activities
+    private func softTag(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.caption2.weight(.medium).monospacedDigit())
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .wearBarGlassPill(tint: color.opacity(0.16))
+    }
 
-    private func recentActivitiesCard(_ snap: TodaySnapshot) -> some View {
-        let items = Array(snap.activities.prefix(4))
-        return DashCard(title: "最近运动", icon: "figure.run", accent: .orange) {
-            if !items.isEmpty {
-                VStack(spacing: 7) {
-                    ForEach(items) { act in
-                        Button {
-                            store.selectedActivityForDetail = act
-                            store.selectedDashboardTab = .activities
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("\(act.activityTypeName) · \(HealthFormat.distanceKm(act.distance))")
-                                        .font(.caption.weight(.medium))
-                                        .foregroundStyle(.primary)
-                                    Text(HealthFormat.shortDate(act.startTime))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(HealthFormat.activeDuration(act.activeTimeMs))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            } else {
-                emptyHint("暂无近期运动")
-            }
-        }
+    private func shortDayLabel(_ day: String) -> String {
+        let parts = day.split(separator: "-")
+        guard parts.count == 3 else { return day }
+        return "\(parts[1])/\(parts[2])"
     }
 
     private func emptyHint(_ text: String) -> some View {
         Text(text)
             .font(.caption)
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 54, alignment: .center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 }

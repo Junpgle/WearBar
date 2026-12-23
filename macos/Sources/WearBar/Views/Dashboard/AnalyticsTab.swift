@@ -2,10 +2,10 @@ import Charts
 import SwiftUI
 
 enum AnalyticsPreset: String, CaseIterable, Identifiable {
-    case oneWeek = "最近 1 周"
-    case fourWeeks = "最近 4 周"
-    case halfYear = "最近半年"
-    case oneYear = "最近 1 年"
+    case oneWeek = "1 周"
+    case fourWeeks = "4 周"
+    case halfYear = "半年"
+    case oneYear = "1 年"
     case custom = "自定义"
 
     var id: String { rawValue }
@@ -33,12 +33,18 @@ struct AnalyticsTab: View {
         GridItem(.flexible(), spacing: 14)
     ]
 
-    var body: some View {
-        VStack(spacing: 0) {
-            rangeToolbar
-            Divider()
+    private var subtitleText: String {
+        guard let ds = store.analyticsDataset else { return "选择时间范围查看健康与训练趋势" }
+        return "\(HealthFormat.dayKey(ds.startDate)) — \(HealthFormat.dayKey(ds.endDate))"
+    }
 
-            ScrollView {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                ApplePageHeader(title: "数据分析", subtitle: subtitleText) {
+                    rangeControls
+                }
+
                 if store.isLoadingAnalytics {
                     VStack(spacing: 10) {
                         ProgressView()
@@ -48,67 +54,69 @@ struct AnalyticsTab: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 360)
                 } else if let ds = store.analyticsDataset {
-                    LazyVGrid(columns: columns, spacing: 14) {
-                        lineMetricCard(
-                            title: "跑步能力（跑力指数）",
-                            icon: "speedometer",
-                            accent: .orange,
-                            stats: ds.runningAbility,
-                            unit: ""
-                        )
-                        barOrLineLoadCard(ds.trainingLoad)
-                        trainingIndexMultiLineCard(ds)
-                        lineMetricCard(
-                            title: "静息心率",
-                            icon: "heart.fill",
-                            accent: .red,
-                            stats: ds.restingHR,
-                            unit: "bpm"
-                        )
-                        hrvBaselineCard(ds.hrv)
-                        sleepTrendCard(ds.sleepRecords)
-                        paceZonesCard(ds)
-                        lineMetricCard(
-                            title: "体重趋势",
-                            icon: "scalemass.fill",
-                            accent: .mint,
-                            stats: ds.bodyWeight,
-                            unit: "kg"
-                        )
+                    WearBarGlassGroup(spacing: 14) {
+                        LazyVGrid(columns: columns, spacing: 14) {
+                            gradientLineCard(
+                                title: "跑步能力（跑力指数）",
+                                icon: "speedometer",
+                                accent: .orange,
+                                stats: ds.runningAbility,
+                                unit: ""
+                            )
+                            gradientLineCard(
+                                title: "训练负荷趋势",
+                                icon: "flame.fill",
+                                accent: .pink,
+                                stats: ds.trainingLoad,
+                                unit: ""
+                            )
+                            trainingIndexMultiLineCard(ds)
+                            gradientLineCard(
+                                title: "静息心率",
+                                icon: "heart.fill",
+                                accent: .red,
+                                stats: ds.restingHR,
+                                unit: "bpm"
+                            )
+                            hrvBaselineCard(ds.hrv)
+                            sleepTrendCard(ds.sleepRecords)
+                            paceZonesCard(ds)
+                            gradientLineCard(
+                                title: "体重趋势",
+                                icon: "scalemass.fill",
+                                accent: .mint,
+                                stats: ds.bodyWeight,
+                                unit: "kg"
+                            )
+                        }
                     }
-                    .padding(18)
                 } else {
-                    Text("点击上方时间范围加载分析数据")
+                    Text("请选择时间范围加载分析数据")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 360)
                 }
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
         }
     }
 
-    private var rangeToolbar: some View {
+    private var rangeControls: some View {
         HStack(spacing: 10) {
-            ForEach(AnalyticsPreset.allCases) { p in
-                Button {
-                    preset = p
-                    if let days = p.dayCount {
-                        let (s, e) = HTCClient.dateRange(days: days)
-                        customStart = s
-                        customEnd = e
-                        Task { await store.fetchAnalyticsRange(startDate: s, endDate: e) }
-                    }
-                } label: {
-                    Text(p.rawValue)
-                        .font(.caption.weight(preset == p ? .semibold : .regular))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            preset == p ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.1),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(preset == p ? Color.accentColor : Color.primary)
+            Picker("范围", selection: $preset) {
+                ForEach(AnalyticsPreset.allCases) { p in
+                    Text(p.rawValue).tag(p)
                 }
-                .buttonStyle(.plain)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 280)
+            .onChange(of: preset) { _, newValue in
+                if let days = newValue.dayCount {
+                    let (s, e) = HTCClient.dateRange(days: days)
+                    customStart = s
+                    customEnd = e
+                    Task { await store.fetchAnalyticsRange(startDate: s, endDate: e) }
+                }
             }
 
             if preset == .custom {
@@ -120,82 +128,71 @@ struct AnalyticsTab: View {
                 Button("查询") {
                     Task { await store.fetchAnalyticsRange(startDate: customStart, endDate: customEnd) }
                 }
-                .buttonStyle(.borderedProminent)
+                .wearBarGlassButton(prominent: true)
                 .controlSize(.small)
             }
-
-            Spacer()
-
-            if let ds = store.analyticsDataset {
-                Text("\(HealthFormat.dayKey(ds.startDate)) — \(HealthFormat.dayKey(ds.endDate))")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
     }
 
-    private func lineMetricCard(
+    private func gradientLineCard(
         title: String,
         icon: String,
         accent: Color,
         stats: HealthMetricStats?,
         unit: String
     ) -> some View {
-        let points = (stats?.daily ?? []).compactMap { m -> (Date, Double)? in
-            guard let d = m.parsedDate, let v = m.displayValue else { return nil }
-            return (d, v)
+        let points = (stats?.daily ?? []).compactMap { m -> (String, Double)? in
+            guard let v = m.displayValue else { return nil }
+            return (shortDayLabel(m.day), v)
         }
-        let trailing = stats?.overallAvg.map { String(format: "均值 %.1f %@", $0, unit) }
+        let trailing = stats?.overallAvg.map {
+            unit.isEmpty ? String(format: "均值 %.1f", $0) : String(format: "均值 %.1f %@", $0, unit)
+        }
         return DashCard(title: title, icon: icon, accent: accent, trailing: trailing) {
             if !points.isEmpty {
                 Chart(points, id: \.0) { item in
+                    AreaMark(x: .value("日期", item.0), y: .value("值", item.1))
+                        .interpolationMethod(.catmullRom)
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [accent.opacity(0.22), accent.opacity(0.0)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
                     LineMark(x: .value("日期", item.0), y: .value("值", item.1))
+                        .interpolationMethod(.catmullRom)
                         .foregroundStyle(accent)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
+                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
                     PointMark(x: .value("日期", item.0), y: .value("值", item.1))
                         .foregroundStyle(accent)
-                        .symbolSize(18)
+                        .symbolSize(20)
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
-                .frame(height: 150)
-            } else {
-                emptyBox
-            }
-        }
-    }
-
-    private func barOrLineLoadCard(_ stats: HealthMetricStats?) -> some View {
-        let points = (stats?.daily ?? []).compactMap { m -> (Date, Double)? in
-            guard let d = m.parsedDate, let v = m.displayValue else { return nil }
-            return (d, v)
-        }
-        return DashCard(
-            title: "训练负荷趋势",
-            icon: "flame.fill",
-            accent: .pink,
-            trailing: stats?.latestDaily?.displayValue.map { String(format: "最新 %.0f", $0) }
-        ) {
-            if !points.isEmpty {
-                Chart(points, id: \.0) { item in
-                    AreaMark(x: .value("日期", item.0), y: .value("负荷", item.1))
-                        .foregroundStyle(.pink.opacity(0.14))
-                    LineMark(x: .value("日期", item.0), y: .value("负荷", item.1))
-                        .foregroundStyle(.pink)
-                        .lineStyle(StrokeStyle(lineWidth: 2))
+                .chartYAxis {
+                    AxisMarks {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(Color.primary.opacity(0.06))
+                        AxisValueLabel().font(.caption2)
+                    }
                 }
-                .frame(height: 150)
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 6)) {
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 emptyBox
             }
         }
+        .frame(height: 228)
     }
 
     private func trainingIndexMultiLineCard(_ ds: AnalyticsDataset) -> some View {
         struct SeriesPoint: Identifiable {
             let id = UUID()
-            let date: Date
+            let dayLabel: String
             let series: String
             let value: Double
         }
@@ -207,8 +204,8 @@ struct AnalyticsTab: View {
             ("疲劳指数", ds.fatigueIndex)
         ] {
             for m in stats?.daily ?? [] {
-                if let d = m.parsedDate, let v = m.displayValue {
-                    rows.append(SeriesPoint(date: d, series: label, value: v))
+                if let v = m.displayValue {
+                    rows.append(SeriesPoint(dayLabel: shortDayLabel(m.day), series: label, value: v))
                 }
             }
         }
@@ -216,20 +213,34 @@ struct AnalyticsTab: View {
         return DashCard(title: "训练指数 / 体能 / 疲劳", icon: "chart.line.uptrend.xyaxis", accent: .blue) {
             if !rows.isEmpty {
                 Chart(rows) { pt in
-                    LineMark(x: .value("日期", pt.date), y: .value("指数", pt.value))
+                    LineMark(x: .value("日期", pt.dayLabel), y: .value("指数", pt.value))
+                        .interpolationMethod(.catmullRom)
                         .foregroundStyle(by: .value("指标", pt.series))
-                        .lineStyle(StrokeStyle(lineWidth: 2))
+                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
                 }
                 .chartForegroundStyleScale([
                     "训练指数": Color.blue,
                     "体能指数": Color.cyan,
                     "疲劳指数": Color.purple
                 ])
-                .frame(height: 150)
+                .chartYAxis {
+                    AxisMarks {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(Color.primary.opacity(0.06))
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 6)) {
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 emptyBox
             }
         }
+        .frame(height: 228)
     }
 
     private func hrvBaselineCard(_ stats: HealthMetricStats?) -> some View {
@@ -242,31 +253,44 @@ struct AnalyticsTab: View {
         ) {
             if !items.isEmpty {
                 Chart(items) { item in
-                    if let d = item.parsedDate {
-                        if let lo = item.baselineMin, let hi = item.baselineMax {
-                            AreaMark(
-                                x: .value("日期", d),
-                                yStart: .value("下限", lo),
-                                yEnd: .value("上限", hi)
-                            )
-                            .foregroundStyle(.teal.opacity(0.16))
-                        }
-                        if let v = item.displayValue {
-                            LineMark(x: .value("日期", d), y: .value("HRV", v))
-                                .foregroundStyle(.teal)
-                                .lineStyle(StrokeStyle(lineWidth: 2))
-                            PointMark(x: .value("日期", d), y: .value("HRV", v))
-                                .foregroundStyle(.teal)
-                                .symbolSize(16)
-                        }
+                    let label = shortDayLabel(item.day)
+                    if let lo = item.baselineMin, let hi = item.baselineMax {
+                        AreaMark(
+                            x: .value("日期", label),
+                            yStart: .value("下限", lo),
+                            yEnd: .value("上限", hi)
+                        )
+                        .foregroundStyle(.teal.opacity(0.14))
+                    }
+                    if let v = item.displayValue {
+                        LineMark(x: .value("日期", label), y: .value("HRV", v))
+                            .interpolationMethod(.catmullRom)
+                            .foregroundStyle(.teal)
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                        PointMark(x: .value("日期", label), y: .value("HRV", v))
+                            .foregroundStyle(.teal)
+                            .symbolSize(18)
                     }
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
-                .frame(height: 150)
+                .chartYAxis {
+                    AxisMarks {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(Color.primary.opacity(0.06))
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 6)) {
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 emptyBox
             }
         }
+        .frame(height: 228)
     }
 
     private func sleepTrendCard(_ records: [SleepRecord]) -> some View {
@@ -284,17 +308,30 @@ struct AnalyticsTab: View {
             if !records.isEmpty {
                 Chart(records) { r in
                     if let d = r.endTime ?? r.startTime, let score = r.sleepScore {
-                        BarMark(x: .value("日期", d), y: .value("评分", score))
-                            .foregroundStyle(.indigo.opacity(0.75))
-                            .cornerRadius(3)
+                        BarMark(x: .value("日期", HealthFormat.shortMonthDay(d)), y: .value("评分", score))
+                            .foregroundStyle(.indigo.gradient)
+                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
                 }
                 .chartYScale(domain: 0...100)
-                .frame(height: 150)
+                .chartYAxis {
+                    AxisMarks {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                            .foregroundStyle(Color.primary.opacity(0.06))
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 6)) {
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .frame(maxHeight: .infinity)
             } else {
                 emptyBox
             }
         }
+        .frame(height: 228)
     }
 
     private func paceZonesCard(_ ds: AnalyticsDataset) -> some View {
@@ -304,22 +341,21 @@ struct AnalyticsTab: View {
 
         return DashCard(title: "配速区间分布", icon: "chart.pie.fill", accent: .orange) {
             if hasData {
-                VStack(spacing: 8) {
+                VStack(spacing: 11) {
                     ForEach(Array(zones.enumerated()), id: \.element.key) { idx, z in
                         HStack(spacing: 8) {
                             Text(z.label)
-                                .font(.caption)
+                                .font(.caption.weight(.medium))
                                 .frame(width: 72, alignment: .leading)
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(Color.secondary.opacity(0.14))
-                                    RoundedRectangle(cornerRadius: 4)
-                                        .fill(colors[idx % colors.count])
-                                        .frame(width: max(2, geo.size.width * z.ratio))
+                                    Capsule().fill(Color.primary.opacity(0.08))
+                                    Capsule()
+                                        .fill(colors[idx % colors.count].gradient)
+                                        .frame(width: max(4, geo.size.width * z.ratio))
                                 }
                             }
-                            .frame(height: 10)
+                            .frame(height: 9)
                             Text(String(format: "%.1f%%", z.ratio * 100))
                                 .font(.caption2.monospacedDigit())
                                 .frame(width: 42, alignment: .trailing)
@@ -330,17 +366,24 @@ struct AnalyticsTab: View {
                         }
                     }
                 }
-                .frame(height: 150)
+                .frame(maxHeight: .infinity, alignment: .center)
             } else {
                 emptyBox
             }
         }
+        .frame(height: 228)
+    }
+
+    private func shortDayLabel(_ day: String) -> String {
+        let parts = day.split(separator: "-")
+        guard parts.count == 3 else { return day }
+        return "\(parts[1])/\(parts[2])"
     }
 
     private var emptyBox: some View {
         Text("所选区间暂无数据")
             .font(.caption)
             .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 150, alignment: .center)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 }

@@ -30,10 +30,11 @@ struct WearBarApp: App {
         }
         .menuBarExtraStyle(.window)
 
-        Window("WearBar 健康面板", id: "dashboard") {
+        Window("WearBar", id: "dashboard") {
             DashboardWindowView(store: store, config: config)
         }
-        .defaultSize(width: 1120, height: 760)
+        .windowToolbarStyle(.unified)
+        .defaultSize(width: 1160, height: 780)
 
         Window("WearBar 设置", id: "settings") {
             SettingsView(store: store, config: config)
