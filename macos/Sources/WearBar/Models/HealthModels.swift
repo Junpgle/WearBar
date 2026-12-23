@@ -810,6 +810,27 @@ public enum HealthFormat {
         return f
     }()
 
+    private static let shortTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        f.timeZone = .current
+        return f
+    }()
+
+    private static let shortDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        f.timeZone = .current
+        return f
+    }()
+
+    private static let shortMonthDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM/dd"
+        f.timeZone = .current
+        return f
+    }()
+
     public static func dayKey(_ date: Date) -> String {
         dayFormatter.string(from: date)
     }
@@ -862,26 +883,17 @@ public enum HealthFormat {
 
     public static func shortTime(_ date: Date?) -> String {
         guard let date else { return "--" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        formatter.timeZone = .current
-        return formatter.string(from: date)
+        return shortTimeFormatter.string(from: date)
     }
 
     public static func shortDate(_ date: Date?) -> String {
         guard let date else { return "--" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM-dd HH:mm"
-        formatter.timeZone = .current
-        return formatter.string(from: date)
+        return shortDateFormatter.string(from: date)
     }
 
     public static func shortMonthDay(_ date: Date?) -> String {
         guard let date else { return "--" }
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MM/dd"
-        formatter.timeZone = .current
-        return formatter.string(from: date)
+        return shortMonthDayFormatter.string(from: date)
     }
 
     public static func orderedPaceZones(from dict: [String: Double]) -> [(key: String, label: String, seconds: Double, ratio: Double)] {

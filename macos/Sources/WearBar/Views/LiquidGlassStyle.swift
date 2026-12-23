@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Wraps sibling glass views in a `GlassEffectContainer` on macOS 26+ (including macOS 27)
-/// so adjacent Liquid Glass surfaces blend optically and render cleanly.
+/// Wraps sibling floating glass controls in a `GlassEffectContainer` on macOS 26+.
 struct WearBarGlassGroup<Content: View>: View {
     let spacing: CGFloat
     @ViewBuilder let content: () -> Content
@@ -51,10 +50,10 @@ struct LiquidGlassAmbientBackground: View {
 }
 
 extension View {
-    /// Applies macOS 26+/27 HIG-compliant card surfaces:
-    /// - Non-interactive large content cards use soft translucent elevated material
-    ///   (continuous rounded corners, whisper hairline, no harsh bevel rim).
-    /// - Interactive small controls/cells use genuine `Glass.regular.interactive()`.
+    /// Applies macOS 26+/27 HIG-compliant card surfaces tuned for 120fps scrolling:
+    /// - Non-interactive scrolling content cards use lightweight semi-translucent
+    ///   elevated surfaces (no per-card real-time blur or heavy shadow passes).
+    /// - Standalone interactive overlays use genuine `Glass.regular.interactive()`.
     @ViewBuilder
     func wearBarGlassCard(
         cornerRadius: CGFloat = 24,
@@ -68,27 +67,27 @@ extension View {
         } else {
             self
                 .background(
-                    (tint ?? Color(nsColor: .controlBackgroundColor).opacity(0.54)),
+                    (tint ?? Color(nsColor: .controlBackgroundColor).opacity(0.76)),
                     in: shape
                 )
-                .background(.regularMaterial, in: shape)
-                .overlay(shape.stroke(Color.primary.opacity(0.06), lineWidth: 0.75))
-                .shadow(color: Color.black.opacity(0.08), radius: 14, y: 4)
+                .overlay(shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.75))
         }
     }
 
-    /// Applies native macOS 26+/27 Liquid Glass capsule pill with macOS 14 fallback.
+    /// Applies lightweight tinted Capsule badges inside scrolling cards, and live
+    /// Liquid Glass only when `interactive == true`.
     @ViewBuilder
     func wearBarGlassPill(
         tint: Color? = nil,
         interactive: Bool = false
     ) -> some View {
-        if #available(macOS 26.0, *) {
-            let glass = Self.configuredGlass(tint: tint, interactive: interactive)
+        if #available(macOS 26.0, *), interactive {
+            let glass = Self.configuredGlass(tint: tint, interactive: true)
             self.glassEffect(glass, in: Capsule())
         } else {
             self
                 .background((tint ?? Color.primary.opacity(0.08)), in: Capsule())
+                .overlay(Capsule().stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
         }
     }
 

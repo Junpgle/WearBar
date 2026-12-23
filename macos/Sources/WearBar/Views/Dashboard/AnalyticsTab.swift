@@ -54,41 +54,39 @@ struct AnalyticsTab: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 360)
                 } else if let ds = store.analyticsDataset {
-                    WearBarGlassGroup(spacing: 14) {
-                        LazyVGrid(columns: columns, spacing: 14) {
-                            gradientLineCard(
-                                title: "跑步能力（跑力指数）",
-                                icon: "speedometer",
-                                accent: .orange,
-                                stats: ds.runningAbility,
-                                unit: ""
-                            )
-                            gradientLineCard(
-                                title: "训练负荷趋势",
-                                icon: "flame.fill",
-                                accent: .pink,
-                                stats: ds.trainingLoad,
-                                unit: ""
-                            )
-                            trainingIndexMultiLineCard(ds)
-                            gradientLineCard(
-                                title: "静息心率",
-                                icon: "heart.fill",
-                                accent: .red,
-                                stats: ds.restingHR,
-                                unit: "bpm"
-                            )
-                            hrvBaselineCard(ds.hrv)
-                            sleepTrendCard(ds.sleepRecords)
-                            paceZonesCard(ds)
-                            gradientLineCard(
-                                title: "体重趋势",
-                                icon: "scalemass.fill",
-                                accent: .mint,
-                                stats: ds.bodyWeight,
-                                unit: "kg"
-                            )
-                        }
+                    LazyVGrid(columns: columns, spacing: 14) {
+                        gradientLineCard(
+                            title: "跑步能力（跑力指数）",
+                            icon: "speedometer",
+                            accent: .orange,
+                            stats: ds.runningAbility,
+                            unit: ""
+                        )
+                        gradientLineCard(
+                            title: "训练负荷趋势",
+                            icon: "flame.fill",
+                            accent: .pink,
+                            stats: ds.trainingLoad,
+                            unit: ""
+                        )
+                        trainingIndexMultiLineCard(ds)
+                        gradientLineCard(
+                            title: "静息心率",
+                            icon: "heart.fill",
+                            accent: .red,
+                            stats: ds.restingHR,
+                            unit: "bpm"
+                        )
+                        hrvBaselineCard(ds.hrv)
+                        sleepTrendCard(ds.sleepRecords)
+                        paceZonesCard(ds)
+                        gradientLineCard(
+                            title: "体重趋势",
+                            icon: "scalemass.fill",
+                            accent: .mint,
+                            stats: ds.bodyWeight,
+                            unit: "kg"
+                        )
                     }
                 } else {
                     Text("请选择时间范围加载分析数据")
@@ -109,6 +107,7 @@ struct AnalyticsTab: View {
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .frame(width: 280)
             .onChange(of: preset) { _, newValue in
                 if let days = newValue.dayCount {

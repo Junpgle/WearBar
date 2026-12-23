@@ -3,13 +3,16 @@ import SwiftUI
 
 struct DashboardOverviewTab: View {
     @ObservedObject var store: HealthStore
-    @State private var hoveredActivityID: String?
 
-    private var headerSubtitle: String {
+    private static let headerDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
         f.dateFormat = "yyyy年M月d日 EEEE"
-        let base = f.string(from: Date())
+        return f
+    }()
+
+    private var headerSubtitle: String {
+        let base = Self.headerDateFormatter.string(from: Date())
         if let fetched = store.snapshot?.fetchedAt {
             return "\(base) · 更新于 \(HealthFormat.shortTime(fetched))"
         }
@@ -23,44 +26,36 @@ struct DashboardOverviewTab: View {
                     ApplePageHeader(title: "仪表盘", subtitle: headerSubtitle)
 
                     // Row 1: Compact Apple Health KPI Strip (4 equal cards, 114pt)
-                    WearBarGlassGroup(spacing: 14) {
-                        HStack(spacing: 14) {
-                            runningAbilityKPICard(snap)
-                            trainingIndexKPICard(snap)
-                            vo2MaxKPICard(snap.bodySnapshot)
-                            weightKPICard(snap.bodySnapshot)
-                        }
-                        .frame(height: 114)
+                    HStack(spacing: 14) {
+                        runningAbilityKPICard(snap)
+                        trainingIndexKPICard(snap)
+                        vo2MaxKPICard(snap.bodySnapshot)
+                        weightKPICard(snap.bodySnapshot)
                     }
+                    .frame(height: 114)
 
                     // Row 2: Sleep & Recovery Hero Charts (3 equal cards, 240pt)
-                    WearBarGlassGroup(spacing: 14) {
-                        HStack(spacing: 14) {
-                            sleepOverviewCard(snap.latestSleep)
-                            restingHRCard(snap.restingHR)
-                            hrvCard(snap.hrv)
-                        }
-                        .frame(height: 240)
+                    HStack(spacing: 14) {
+                        sleepOverviewCard(snap.latestSleep)
+                        restingHRCard(snap.restingHR)
+                        hrvCard(snap.hrv)
                     }
+                    .frame(height: 240)
 
                     // Row 3: Load Trend, Recent Activities, Predictions (3 equal cards, 224pt)
-                    WearBarGlassGroup(spacing: 14) {
-                        HStack(spacing: 14) {
-                            trainingLoadCard(snap.trainingLoadStats)
-                            recentActivitiesCard(snap)
-                            predictionsCard(snap.athleticPerformance)
-                        }
-                        .frame(height: 224)
+                    HStack(spacing: 14) {
+                        trainingLoadCard(snap.trainingLoadStats)
+                        recentActivitiesCard(snap)
+                        predictionsCard(snap.athleticPerformance)
                     }
+                    .frame(height: 224)
 
                     // Row 4: Heart Rate Zones & Personal Bests (2 equal cards, 196pt)
-                    WearBarGlassGroup(spacing: 14) {
-                        HStack(spacing: 14) {
-                            heartRateZonesCard(snap.bodySnapshot?.heartRateZones)
-                            personalBestsCard(snap.personalBests)
-                        }
-                        .frame(height: 196)
+                    HStack(spacing: 14) {
+                        heartRateZonesCard(snap.bodySnapshot?.heartRateZones)
+                        personalBestsCard(snap.personalBests)
                     }
+                    .frame(height: 196)
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
@@ -435,48 +430,9 @@ struct DashboardOverviewTab: View {
             if !items.isEmpty {
                 VStack(spacing: 6) {
                     ForEach(items) { act in
-                        Button {
+                        DashboardActivityRow(activity: act) {
                             store.selectedActivityForDetail = act
                             store.selectedDashboardTab = .activities
-                        } label: {
-                            HStack(spacing: 10) {
-                                ZStack {
-                                    Circle()
-                                        .fill(Color.orange.opacity(0.15))
-                                        .frame(width: 30, height: 30)
-                                    Image(systemName: act.isRunning ? "figure.run" : "flame.fill")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(.orange)
-                                }
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text("\(act.activityTypeName) · \(HealthFormat.distanceKm(act.distance))")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                    Text(HealthFormat.shortDate(act.startTime))
-                                        .font(.caption2)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(HealthFormat.activeDuration(act.activeTimeMs))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(
-                                hoveredActivityID == act.id
-                                    ? Color.primary.opacity(0.06)
-                                    : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .onHover { inside in
-                            hoveredActivityID = inside ? act.id : nil
                         }
                     }
                 }
@@ -614,5 +570,50 @@ struct DashboardOverviewTab: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+    }
+}
+
+private struct DashboardActivityRow: View {
+    let activity: ActivityRecord
+    let onTap: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(Color.orange.opacity(0.15))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: activity.isRunning ? "figure.run" : "flame.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.orange)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(activity.activityTypeName) · \(HealthFormat.distanceKm(activity.distance))")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(HealthFormat.shortDate(activity.startTime))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(HealthFormat.activeDuration(activity.activeTimeMs))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                isHovered ? Color.primary.opacity(0.06) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
     }
 }

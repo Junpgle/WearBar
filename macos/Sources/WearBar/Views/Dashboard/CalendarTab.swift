@@ -44,14 +44,12 @@ struct CalendarTab: View {
                     }
                 }
 
-                WearBarGlassGroup(spacing: 8) {
-                    LazyVGrid(columns: gridColumns, spacing: 8) {
-                        ForEach(Array(calendarCells.enumerated()), id: \.offset) { _, date in
-                            if let date {
-                                dayCell(date)
-                            } else {
-                                Color.clear.frame(height: 82)
-                            }
+                LazyVGrid(columns: gridColumns, spacing: 8) {
+                    ForEach(Array(calendarCells.enumerated()), id: \.offset) { _, date in
+                        if let date {
+                            dayCell(date)
+                        } else {
+                            Color.clear.frame(height: 82)
                         }
                     }
                 }
@@ -150,8 +148,8 @@ struct CalendarTab: View {
             .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
             .wearBarGlassCard(
                 cornerRadius: 14,
-                tint: isSelected ? Color.accentColor.opacity(0.22) : nil,
-                interactive: true
+                tint: isSelected ? Color.accentColor.opacity(0.20) : nil,
+                interactive: false
             )
         }
         .buttonStyle(.plain)

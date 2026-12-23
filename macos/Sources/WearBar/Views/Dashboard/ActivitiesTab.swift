@@ -83,6 +83,7 @@ struct ActivitiesTab: View {
                 }
             }
             .pickerStyle(.segmented)
+            .labelsHidden()
             .frame(width: 210)
 
             if periodMode != .all {
@@ -315,18 +316,16 @@ struct ActivityDetailPane: View {
                     .buttonStyle(.borderless)
                 }
 
-                WearBarGlassGroup(spacing: 10) {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                        miniStat("距离", HealthFormat.distanceKm(activity.distance))
-                        miniStat("时长", HealthFormat.activeDuration(activity.activeTimeMs))
-                        miniStat("平均配速", HealthFormat.pace(activity.avgPace))
-                        miniStat("平均心率", activity.avgHeartRate.map { "\(Int($0.rounded())) bpm" } ?? "--")
-                        miniStat("最高心率", activity.maxHeartRate.map { "\(Int($0.rounded())) bpm" } ?? "--")
-                        miniStat("卡路里", activity.calories.map { "\(Int($0.rounded())) kcal" } ?? "--")
-                        miniStat("训练负荷", activity.effectiveLoad.map { String(format: "%.0f", $0) } ?? "--")
-                        miniStat("累计爬升", activity.ascent.map { String(format: "%.1f m", $0) } ?? "--")
-                        miniStat("VO2max", activity.vo2Max.map { String(format: "%.0f", $0) } ?? "--")
-                    }
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    miniStat("距离", HealthFormat.distanceKm(activity.distance))
+                    miniStat("时长", HealthFormat.activeDuration(activity.activeTimeMs))
+                    miniStat("平均配速", HealthFormat.pace(activity.avgPace))
+                    miniStat("平均心率", activity.avgHeartRate.map { "\(Int($0.rounded())) bpm" } ?? "--")
+                    miniStat("最高心率", activity.maxHeartRate.map { "\(Int($0.rounded())) bpm" } ?? "--")
+                    miniStat("卡路里", activity.calories.map { "\(Int($0.rounded())) kcal" } ?? "--")
+                    miniStat("训练负荷", activity.effectiveLoad.map { String(format: "%.0f", $0) } ?? "--")
+                    miniStat("累计爬升", activity.ascent.map { String(format: "%.1f m", $0) } ?? "--")
+                    miniStat("VO2max", activity.vo2Max.map { String(format: "%.0f", $0) } ?? "--")
                 }
 
                 DashCard(title: "高频曲线", icon: "waveform.path.ecg", accent: chartColor) {
