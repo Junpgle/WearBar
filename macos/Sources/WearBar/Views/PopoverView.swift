@@ -168,14 +168,14 @@ struct PopoverView: View {
                 Button("打开网页授权") {
                     openWindowAndActivate(id: "auth")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .wearBarGlassButton(prominent: true)
+                .buttonBorderShape(.capsule)
 
                 Button("导入已有凭证") {
                     _ = store.importLegacyCredentials()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .wearBarGlassButton()
+                .buttonBorderShape(.capsule)
             }
         }
         .padding(12)
@@ -426,17 +426,23 @@ struct PopoverView: View {
                 openWindowAndActivate(id: "dashboard")
             } label: {
                 Label("打开健康面板", systemImage: "macwindow")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
             }
             .wearBarGlassButton(prominent: true)
-            .controlSize(.small)
+            .buttonBorderShape(.capsule)
 
             Button {
                 Task { await store.syncNow() }
             } label: {
                 Image(systemName: "icloud.and.arrow.up")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 2)
             }
             .wearBarGlassButton()
-            .controlSize(.small)
+            .buttonBorderShape(.capsule)
             .disabled(store.snapshot == nil || !config.isCloudConfigured || !store.hasCloudToken)
             .help("同步到云端")
 

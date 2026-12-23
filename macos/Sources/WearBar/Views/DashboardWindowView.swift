@@ -52,7 +52,7 @@ struct DashboardWindowView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LiquidGlassAmbientBackground().ignoresSafeArea())
-            .navigationTitle(store.selectedDashboardTab.rawValue)
+            .navigationTitle("")
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
