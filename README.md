@@ -23,6 +23,24 @@ ChatGPT / Claude / 其他 Remote MCP 客户端（调用 query_health）
 
 ---
 
+## 界面预览
+
+> 注：截图中体重与 BMI 已做脱敏处理；另：主播身体素质较弱，数据仅供参考（
+
+| 菜单栏 Popover | CDT 云同步设置 |
+| :---: | :---: |
+| <img src="docs/screenshots/popover.jpg" alt="菜单栏 Popover" width="320" /> | <img src="docs/screenshots/settings.jpg" alt="CDT 云同步设置" width="360" /> |
+
+| 仪表盘 | 数据分析 |
+| :---: | :---: |
+| ![仪表盘](docs/screenshots/dashboard.jpg) | ![数据分析](docs/screenshots/analytics.jpg) |
+
+| 运动记录 | 日历 |
+| :---: | :---: |
+| ![运动记录](docs/screenshots/activities.jpg) | ![日历](docs/screenshots/calendar.jpg) |
+
+---
+
 ## 目录结构
 
 - `macos/` — 纯原生 SwiftUI macOS 应用（macOS 26+，SwiftPM 构建）
