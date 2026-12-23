@@ -294,17 +294,30 @@ public struct HeartRateZones: Codable, Sendable, Equatable {
     }
 
     public var zoneRows: [(name: String, range: String, colorName: String)] {
-        guard let warmUp, let fatBurn, let aerobic, let anaerobic, let maxHR else {
-            return []
+        guard let maxHR else { return [] }
+        let rawBounds = [warmUp, fatBurn, aerobic, anaerobic, extreme].compactMap { $0 }
+        guard rawBounds.count >= 4 else { return [] }
+        var sorted = Array(Set(rawBounds.filter { $0 > 0 && $0 < maxHR })).sorted()
+        guard sorted.count >= 2 else { return [] }
+        while sorted.count > 5 {
+            sorted.removeLast()
         }
-        let exStart = extreme ?? anaerobic
-        return [
-            ("极限", "\(exStart) ~ \(maxHR)", "red"),
-            ("无氧耐力", "\(anaerobic) ~ \(max(anaerobic, exStart - 1))", "orange"),
-            ("有氧耐力", "\(aerobic) ~ \(max(aerobic, anaerobic - 1))", "green"),
-            ("燃脂", "\(fatBurn) ~ \(max(fatBurn, aerobic - 1))", "blue"),
-            ("热身", "\(warmUp) ~ \(max(warmUp, fatBurn - 1))", "gray")
+
+        let labels: [(String, String)] = [
+            ("热身", "gray"),
+            ("燃脂", "blue"),
+            ("有氧耐力", "green"),
+            ("无氧耐力", "orange"),
+            ("极限", "red")
         ]
+        var rows: [(String, String, String)] = []
+        for idx in 0..<sorted.count {
+            let low = sorted[idx]
+            let high = (idx + 1 < sorted.count) ? max(low, sorted[idx + 1] - 1) : maxHR
+            let meta = labels[min(idx, labels.count - 1)]
+            rows.append((meta.0, "\(low) ~ \(high)", meta.1))
+        }
+        return rows.reversed()
     }
 }
 

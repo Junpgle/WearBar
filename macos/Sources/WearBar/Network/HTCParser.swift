@@ -235,13 +235,28 @@ public enum HTCParser {
             ?? (parsed["mStandingPostureHeartRateData"] as? [String: Any])
             ?? parsed
 
+        let warmUp = asInt(section["mWarmUpThreshold"])
+        let fatBurn = asInt(section["mFatBurnThreshold"])
+        let aerobic = asInt(section["mAerobicBaseThreshold"] ?? section["mAerobicThreshold"])
+        let anaerobic = asInt(section["mAnaerobicBaseThreshold"] ?? section["mAnaerobicThreshold"])
+        let maxHR = asInt(section["mMaxThreshold"])
+        let extremeCandidates = [
+            asInt(section["mAnaerobicAdvanceThreshold"]),
+            asInt(section["mLacticAcidThreshold"]),
+            asInt(section["mAnaerobicThreshold"])
+        ].compactMap { $0 }.filter { v in
+            guard let an = anaerobic else { return true }
+            return v > an
+        }
+        let extreme = extremeCandidates.min()
+
         return HeartRateZones(
-            warmUp: asInt(section["mWarmUpThreshold"]),
-            fatBurn: asInt(section["mFatBurnThreshold"]),
-            aerobic: asInt(section["mAerobicThreshold"] ?? section["mAerobicBaseThreshold"]),
-            anaerobic: asInt(section["mAnaerobicThreshold"] ?? section["mAnaerobicBaseThreshold"]),
-            extreme: asInt(section["mLacticAcidThreshold"] ?? section["mAnaerobicAdvanceThreshold"]),
-            maxHR: asInt(section["mMaxThreshold"]),
+            warmUp: warmUp,
+            fatBurn: fatBurn,
+            aerobic: aerobic,
+            anaerobic: anaerobic,
+            extreme: extreme,
+            maxHR: maxHR,
             restHR: asInt(section["mRestHeartRate"])
         )
     }
