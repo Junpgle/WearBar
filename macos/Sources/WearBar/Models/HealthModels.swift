@@ -253,6 +253,14 @@ public struct HealthMetricStats: Sendable, Equatable {
     public func metric(forDay dayKey: String) -> DailyMetric? {
         daily.first(where: { $0.day == dayKey })
     }
+
+    public func latestMetric(onOrBefore dayKey: String) -> DailyMetric? {
+        daily.last(where: { $0.day <= dayKey && $0.displayValue != nil })
+    }
+
+    public func trailingDaily(endingOn dayKey: String, limit: Int = 7) -> [DailyMetric] {
+        Array(daily.filter { $0.day <= dayKey }.suffix(max(0, limit)))
+    }
 }
 
 // MARK: - Body Snapshot & Heart Rate Zones
@@ -479,7 +487,7 @@ public struct PersonalBest: Codable, Sendable, Identifiable, Equatable {
 
 // MARK: - Activity Records & High-Frequency Detail
 
-public struct TimeSeriesPoint: Sendable, Equatable, Identifiable {
+public struct TimeSeriesPoint: Codable, Sendable, Equatable, Identifiable {
     public var id: Double { time.timeIntervalSince1970 }
     public let time: Date
     public let value: Double
@@ -490,7 +498,7 @@ public struct TimeSeriesPoint: Sendable, Equatable, Identifiable {
     }
 }
 
-public struct ActivityDetail: Sendable, Equatable {
+public struct ActivityDetail: Codable, Sendable, Equatable {
     public let activityID: String
     public let heartRateSeries: [TimeSeriesPoint]
     public let paceSeries: [TimeSeriesPoint]
@@ -785,6 +793,36 @@ public struct SyncResult: Codable, Sendable {
     }
 }
 
+public struct CloudHistoryResponse: Codable, Sendable {
+    public let startDay: String
+    public let endDay: String
+    public let sleepRecords: [SleepRecord]
+    public let dailyMetrics: [DailyMetric]
+    public let activities: [ActivityRecord]
+
+    public init(
+        startDay: String,
+        endDay: String,
+        sleepRecords: [SleepRecord] = [],
+        dailyMetrics: [DailyMetric] = [],
+        activities: [ActivityRecord] = []
+    ) {
+        self.startDay = startDay
+        self.endDay = endDay
+        self.sleepRecords = sleepRecords
+        self.dailyMetrics = dailyMetrics
+        self.activities = activities
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case startDay = "start_day"
+        case endDay = "end_day"
+        case sleepRecords = "sleep_records"
+        case dailyMetrics = "daily_metrics"
+        case activities
+    }
+}
+
 // MARK: - Snapshots & Analytics Dataset
 
 public struct TodaySnapshot: Sendable, Equatable {
@@ -799,6 +837,8 @@ public struct TodaySnapshot: Sendable, Equatable {
     public let fitnessIndexStats: HealthMetricStats?
     public let fatigueIndexStats: HealthMetricStats?
     public let bodyWeightStats: HealthMetricStats?
+    public let vo2MaxStats: HealthMetricStats?
+    public let bmiStats: HealthMetricStats?
     public let personalBests: [PersonalBest]
     public let activities: [ActivityRecord]
     public let fetchedAt: Date
@@ -815,6 +855,8 @@ public struct TodaySnapshot: Sendable, Equatable {
         fitnessIndexStats: HealthMetricStats? = nil,
         fatigueIndexStats: HealthMetricStats? = nil,
         bodyWeightStats: HealthMetricStats? = nil,
+        vo2MaxStats: HealthMetricStats? = nil,
+        bmiStats: HealthMetricStats? = nil,
         personalBests: [PersonalBest],
         activities: [ActivityRecord],
         fetchedAt: Date
@@ -830,6 +872,8 @@ public struct TodaySnapshot: Sendable, Equatable {
         self.fitnessIndexStats = fitnessIndexStats
         self.fatigueIndexStats = fatigueIndexStats
         self.bodyWeightStats = bodyWeightStats
+        self.vo2MaxStats = vo2MaxStats
+        self.bmiStats = bmiStats
         self.personalBests = personalBests
         self.activities = activities
         self.fetchedAt = fetchedAt
@@ -839,6 +883,19 @@ public struct TodaySnapshot: Sendable, Equatable {
     public var latestRHR: DailyMetric? { restingHR?.latestDaily }
     public var latestHRV: DailyMetric? { hrv?.latestDaily }
     public var latestTrainingLoad: DailyMetric? { trainingLoadStats?.latestDaily }
+
+    public func sleepRecord(forDay dayKey: String) -> SleepRecord? {
+        sleepRecords.last(where: { $0.localDayKey == dayKey })
+    }
+
+    public func activities(onOrBefore dayKey: String, limit: Int) -> [ActivityRecord] {
+        Array(
+            activities
+                .filter { ($0.localDayKey ?? "9999-99-99") <= dayKey }
+                .sorted { ($0.startTime ?? .distantPast) > ($1.startTime ?? .distantPast) }
+                .prefix(max(0, limit))
+        )
+    }
 
     private var allDailyMetrics: [DailyMetric] {
         var combinedMetrics: [DailyMetric] = []
@@ -850,7 +907,9 @@ public struct TodaySnapshot: Sendable, Equatable {
             trainingIndexStats,
             fitnessIndexStats,
             fatigueIndexStats,
-            bodyWeightStats
+            bodyWeightStats,
+            vo2MaxStats,
+            bmiStats
         ] {
             if let daily = stats?.daily {
                 combinedMetrics.append(contentsOf: daily)

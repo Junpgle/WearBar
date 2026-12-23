@@ -47,19 +47,29 @@ public final class HealthStore: ObservableObject {
     @Published public private(set) var savedPageURL: String?
 
     @Published public var selectedDashboardTab: DashboardTab = .overview
+    @Published public var selectedOverviewDate: Date = Date()
     @Published public var selectedActivityForDetail: ActivityRecord?
     @Published public private(set) var activityDetails: [String: ActivityDetail] = [:]
     @Published public private(set) var loadingDetailID: String?
+    @Published public private(set) var loadingMonthKey: String?
+    @Published public private(set) var fetchedMonths: Set<String> = []
 
     public let config: AppConfig
+    private let historyStore: LocalHistoryStore
+    private var archive: PersistedHealthArchive = PersistedHealthArchive()
     private var credentials: HTCAuthCredentials?
     private var cloudToken: String = ""
     private var timer: Timer?
     private var lastAutoReloginAttempt: Date?
     private var backgroundAuthRunner: BackgroundHTCAuthRunner?
 
-    public init(config: AppConfig) {
+    public init(config: AppConfig, historyStore: LocalHistoryStore = LocalHistoryStore()) {
         self.config = config
+        self.historyStore = historyStore
+        self.archive = historyStore.load()
+        self.snapshot = archive.toTodaySnapshot()
+        self.activityDetails = archive.activityDetails
+        self.fetchedMonths = archive.fetchedMonths
         self.cloudToken = KeychainStore.loadCloudToken()
         updateSyncConfigState()
         loadInitialCredentials()
@@ -164,6 +174,47 @@ public final class HealthStore: ObservableObject {
         self.authState = .missingCredentials
     }
 
+    public func clearLocalHistory() {
+        historyStore.clear()
+        archive = PersistedHealthArchive()
+        snapshot = nil
+        activityDetails = [:]
+        fetchedMonths = []
+    }
+
+    private static func synthesizeBodyDailyMetrics(body: BodySnapshot, now: Date) -> [DailyMetric] {
+        var result: [DailyMetric] = []
+        if let vo2 = body.vo2Max {
+            let day = HealthFormat.dayKey(body.vo2MaxTime ?? now)
+            result.append(
+                DailyMetric(
+                    metricType: "vo2_max",
+                    day: day,
+                    fieldName: "vo2max",
+                    avg: Double(vo2),
+                    max: Double(vo2),
+                    min: Double(vo2),
+                    count: 1
+                )
+            )
+        }
+        if let bmi = body.bmi {
+            let day = HealthFormat.dayKey(body.weightTime ?? now)
+            result.append(
+                DailyMetric(
+                    metricType: "bmi",
+                    day: day,
+                    fieldName: "bmi",
+                    avg: bmi,
+                    max: bmi,
+                    min: bmi,
+                    count: 1
+                )
+            )
+        }
+        return result
+    }
+
     public func refreshAll(andSync: Bool = true, allowAutoRelogin: Bool = true) async {
         guard let creds = credentials, creds.isValid else {
             authState = .missingCredentials
@@ -238,6 +289,14 @@ public final class HealthStore: ObservableObject {
                 endDate: end28,
                 timezoneOffset: tzOffset
             )
+            async let vo2StatsTask = client.querySampleSetStats(
+                dataType: HTCClient.vo2MaxDataType,
+                metricType: "vo2_max",
+                defaultFieldName: "vo2max",
+                startDate: start28,
+                endDate: end28,
+                timezoneOffset: tzOffset
+            )
 
             let sleep = try await sleepTask
             let rhr = try await rhrTask
@@ -254,6 +313,7 @@ public final class HealthStore: ObservableObject {
             let fiStats = try? await fiTask
             let faStats = try? await faTask
             let bwStats = try? await bwTask
+            let vo2Stats = try? await vo2StatsTask
 
             let body = BodySnapshot(
                 vo2Max: vo2.0,
@@ -264,23 +324,27 @@ public final class HealthStore: ObservableObject {
                 heartRateZones: zones
             )
 
-            let snap = TodaySnapshot(
+            var combinedDaily: [DailyMetric] = []
+            for stats in [rhr, hrv, loadStats, raStats, tiStats, fiStats, faStats, bwStats, vo2Stats] {
+                if let daily = stats?.daily {
+                    combinedDaily.append(contentsOf: daily)
+                }
+            }
+            combinedDaily.append(contentsOf: Self.synthesizeBodyDailyMetrics(body: body, now: now))
+
+            archive.merge(
                 sleepRecords: sleep,
-                restingHR: rhr,
-                hrv: hrv,
+                dailyMetrics: combinedDaily,
+                activities: acts,
                 athleticPerformance: perf,
                 bodySnapshot: body,
-                trainingLoadStats: loadStats,
-                runningAbilityStats: raStats,
-                trainingIndexStats: tiStats,
-                fitnessIndexStats: fiStats,
-                fatigueIndexStats: faStats,
-                bodyWeightStats: bwStats,
                 personalBests: pbs,
-                activities: acts,
                 fetchedAt: now
             )
-            self.snapshot = snap
+            archive.fetchedMonths.insert(PersistedHealthArchive.monthKey(for: now))
+            fetchedMonths = archive.fetchedMonths
+            historyStore.save(archive)
+            self.snapshot = archive.toTodaySnapshot()
             self.authState = .authenticated
 
             if self.analyticsDataset == nil {
@@ -406,22 +470,209 @@ public final class HealthStore: ObservableObject {
             endDate: endDate,
             timezoneOffset: tzOffset
         )
+        async let vo2StatsTask = client.querySampleSetStats(
+            dataType: HTCClient.vo2MaxDataType,
+            metricType: "vo2_max",
+            defaultFieldName: "vo2max",
+            startDate: startDate,
+            endDate: endDate,
+            timezoneOffset: tzOffset
+        )
+
+        let sleep = (try? await sleepTask) ?? []
+        let rhr = try? await rhrTask
+        let hrv = try? await hrvTask
+        let loadStats = try? await loadTask
+        let raStats = try? await raTask
+        let tiStats = try? await tiTask
+        let fiStats = try? await fiTask
+        let faStats = try? await faTask
+        let bwStats = try? await bwTask
+        let vo2Stats = try? await vo2StatsTask
+        let acts = (try? await actTask) ?? []
 
         let dataset = AnalyticsDataset(
             startDate: startDate,
             endDate: endDate,
-            sleepRecords: (try? await sleepTask) ?? [],
-            restingHR: try? await rhrTask,
-            hrv: try? await hrvTask,
-            trainingLoad: try? await loadTask,
-            runningAbility: try? await raTask,
-            trainingIndex: try? await tiTask,
-            fitnessIndex: try? await fiTask,
-            fatigueIndex: try? await faTask,
-            bodyWeight: try? await bwTask,
-            activities: (try? await actTask) ?? []
+            sleepRecords: sleep,
+            restingHR: rhr,
+            hrv: hrv,
+            trainingLoad: loadStats,
+            runningAbility: raStats,
+            trainingIndex: tiStats,
+            fitnessIndex: fiStats,
+            fatigueIndex: faStats,
+            bodyWeight: bwStats,
+            activities: acts
         )
         self.analyticsDataset = dataset
+
+        var combinedDaily: [DailyMetric] = []
+        for stats in [rhr, hrv, loadStats, raStats, tiStats, fiStats, faStats, bwStats, vo2Stats] {
+            if let daily = stats?.daily {
+                combinedDaily.append(contentsOf: daily)
+            }
+        }
+        archive.merge(
+            sleepRecords: sleep,
+            dailyMetrics: combinedDaily,
+            activities: acts,
+            fetchedAt: Date()
+        )
+        historyStore.save(archive)
+        self.snapshot = archive.toTodaySnapshot()
+    }
+
+    public func ensureMonthLoaded(for monthDate: Date, force: Bool = false) async {
+        let cal = Calendar.current
+        guard let interval = cal.dateInterval(of: .month, for: monthDate) else { return }
+        let now = Date()
+        let monthStart = interval.start
+        guard monthStart <= now else { return }
+
+        let monthKey = PersistedHealthArchive.monthKey(for: monthStart, calendar: cal)
+        if !force && archive.fetchedMonths.contains(monthKey) {
+            return
+        }
+        if loadingMonthKey == monthKey {
+            return
+        }
+
+        let monthEnd = min(interval.end.addingTimeInterval(-1), now)
+        loadingMonthKey = monthKey
+        defer {
+            if loadingMonthKey == monthKey {
+                loadingMonthKey = nil
+            }
+        }
+
+        var loadedAnySource = false
+        var gotHuaweiData = false
+
+        if let creds = credentials, creds.isValid {
+            let client = HTCClient(credentials: creds)
+            let tzOffset = HTCClient.localTimezoneOffset()
+
+            async let sleepTask = client.querySleepRecords(startDate: monthStart, endDate: monthEnd)
+            async let rhrTask = client.queryRestingHeartRate(startDate: monthStart, endDate: monthEnd, timezoneOffset: tzOffset)
+            async let hrvTask = client.queryHRVStats(startDate: monthStart, endDate: monthEnd, timezoneOffset: tzOffset)
+            async let actTask = client.queryActivityRecords(startDate: monthStart, endDate: monthEnd, limit: 100)
+            async let loadTask = client.querySampleSetStats(
+                dataType: HTCClient.trainingLoadDataType,
+                metricType: "training_load",
+                defaultFieldName: "trainingLoads",
+                startDate: monthStart,
+                endDate: monthEnd,
+                timezoneOffset: tzOffset
+            )
+            async let raTask = client.querySampleSetStats(
+                dataType: HTCClient.runningAbilityDataType,
+                metricType: "running_ability",
+                defaultFieldName: "runningAbility",
+                startDate: monthStart,
+                endDate: monthEnd,
+                timezoneOffset: tzOffset
+            )
+            async let tiTask = client.querySampleSetStats(
+                dataType: HTCClient.trainingIndexDataType,
+                metricType: "training_index",
+                defaultFieldName: "trainingIndex",
+                startDate: monthStart,
+                endDate: monthEnd,
+                timezoneOffset: tzOffset
+            )
+            async let fiTask = client.querySampleSetStats(
+                dataType: HTCClient.fitnessIndexDataType,
+                metricType: "fitness_index",
+                defaultFieldName: "fitnessIndex",
+                startDate: monthStart,
+                endDate: monthEnd,
+                timezoneOffset: tzOffset
+            )
+            async let faTask = client.querySampleSetStats(
+                dataType: HTCClient.fatigueIndexDataType,
+                metricType: "fatigue_index",
+                defaultFieldName: "fatigueIndex",
+                startDate: monthStart,
+                endDate: monthEnd,
+                timezoneOffset: tzOffset
+            )
+            async let bwTask = client.querySampleSetStats(
+                dataType: HTCClient.bodyWeightDataType,
+                metricType: "body_weight",
+                defaultFieldName: "bodyWeight",
+                startDate: monthStart,
+                endDate: monthEnd,
+                timezoneOffset: tzOffset
+            )
+            async let vo2Task = client.querySampleSetStats(
+                dataType: HTCClient.vo2MaxDataType,
+                metricType: "vo2_max",
+                defaultFieldName: "vo2max",
+                startDate: monthStart,
+                endDate: monthEnd,
+                timezoneOffset: tzOffset
+            )
+
+            do {
+                let sleep = try await sleepTask
+                let rhr = try await rhrTask
+                let hrv = try await hrvTask
+                let acts = (try? await actTask) ?? []
+                let loadStats = try? await loadTask
+                let raStats = try? await raTask
+                let tiStats = try? await tiTask
+                let fiStats = try? await fiTask
+                let faStats = try? await faTask
+                let bwStats = try? await bwTask
+                let vo2Stats = try? await vo2Task
+
+                var combinedDaily: [DailyMetric] = []
+                for stats in [rhr, hrv, loadStats, raStats, tiStats, fiStats, faStats, bwStats, vo2Stats] {
+                    if let daily = stats?.daily {
+                        combinedDaily.append(contentsOf: daily)
+                    }
+                }
+                archive.merge(
+                    sleepRecords: sleep,
+                    dailyMetrics: combinedDaily,
+                    activities: acts,
+                    fetchedAt: Date()
+                )
+                loadedAnySource = true
+                gotHuaweiData = !sleep.isEmpty || !combinedDaily.isEmpty || !acts.isEmpty
+            } catch HTCError.unauthorized {
+                authState = .expired401
+            } catch {
+                // Fall back to cloud history below if configured
+            }
+        }
+
+        if (!loadedAnySource || !gotHuaweiData) && config.isCloudConfigured && !cloudToken.isEmpty {
+            let startDay = HealthFormat.dayKey(monthStart)
+            let endDay = HealthFormat.dayKey(monthEnd)
+            if let cloudHistory = try? await CloudSyncClient.fetchHistory(
+                startDay: startDay,
+                endDay: endDay,
+                baseURL: config.cloudBaseURL,
+                token: cloudToken
+            ) {
+                archive.merge(
+                    sleepRecords: cloudHistory.sleepRecords,
+                    dailyMetrics: cloudHistory.dailyMetrics,
+                    activities: cloudHistory.activities,
+                    fetchedAt: Date()
+                )
+                loadedAnySource = true
+            }
+        }
+
+        if loadedAnySource {
+            archive.fetchedMonths.insert(monthKey)
+            fetchedMonths = archive.fetchedMonths
+            historyStore.save(archive)
+            self.snapshot = archive.toTodaySnapshot()
+        }
     }
 
     public func loadActivityDetail(for activity: ActivityRecord) async -> ActivityDetail? {
@@ -440,6 +691,8 @@ public final class HealthStore: ObservableObject {
         do {
             let detail = try await client.queryActivityDetail(activity: activity)
             activityDetails[activity.activityID] = detail
+            archive.mergeActivityDetail(detail)
+            historyStore.save(archive)
             return detail
         } catch HTCError.unauthorized {
             authState = .expired401

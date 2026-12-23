@@ -11,32 +11,90 @@ struct DashboardOverviewTab: View {
         return f
     }()
 
+    private var selectedDayKey: String {
+        HealthFormat.dayKey(store.selectedOverviewDate)
+    }
+
+    private var isViewingToday: Bool {
+        selectedDayKey == HealthFormat.dayKey(Date())
+    }
+
+    private var overviewDateBinding: Binding<Date> {
+        Binding(
+            get: { store.selectedOverviewDate },
+            set: { newDate in
+                let now = Date()
+                store.selectedOverviewDate = newDate > now ? now : newDate
+            }
+        )
+    }
+
+    private func shiftOverviewDay(_ delta: Int) {
+        guard let next = Calendar.current.date(byAdding: .day, value: delta, to: store.selectedOverviewDate) else { return }
+        let now = Date()
+        store.selectedOverviewDate = next > now ? now : next
+    }
+
     private var headerSubtitle: String {
-        let base = Self.headerDateFormatter.string(from: Date())
-        if let fetched = store.snapshot?.fetchedAt {
-            return "\(base) · 更新于 \(HealthFormat.shortTime(fetched))"
+        let base = Self.headerDateFormatter.string(from: store.selectedOverviewDate)
+        if isViewingToday {
+            if let fetched = store.snapshot?.fetchedAt {
+                return "\(base) · 更新于 \(HealthFormat.shortTime(fetched))"
+            }
+            return base
         }
-        return base
+        return "\(base) · 历史回看"
     }
 
     var body: some View {
         ScrollView {
             if let snap = store.snapshot {
                 VStack(alignment: .leading, spacing: 18) {
-                    ApplePageHeader(title: "仪表盘", subtitle: headerSubtitle)
+                    ApplePageHeader(title: "仪表盘", subtitle: headerSubtitle) {
+                        HStack(spacing: 8) {
+                            if store.loadingMonthKey != nil {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Button { shiftOverviewDay(-1) } label: {
+                                Image(systemName: "chevron.left")
+                            }
+                            .wearBarGlassButton()
+                            .controlSize(.small)
+
+                            DatePicker("", selection: overviewDateBinding, in: ...Date(), displayedComponents: .date)
+                                .labelsHidden()
+                                .datePickerStyle(.compact)
+
+                            Button { shiftOverviewDay(1) } label: {
+                                Image(systemName: "chevron.right")
+                            }
+                            .wearBarGlassButton()
+                            .controlSize(.small)
+                            .disabled(isViewingToday)
+
+                            if !isViewingToday {
+                                Button("今天") {
+                                    store.selectedOverviewDate = Date()
+                                }
+                                .wearBarGlassButton(prominent: true)
+                                .controlSize(.small)
+                            }
+                        }
+                    }
 
                     // Row 1: Compact Apple Health KPI Strip (4 equal cards, 114pt)
                     HStack(spacing: 14) {
                         runningAbilityKPICard(snap)
                         trainingIndexKPICard(snap)
-                        vo2MaxKPICard(snap.bodySnapshot)
-                        weightKPICard(snap.bodySnapshot)
+                        vo2MaxKPICard(snap)
+                        weightKPICard(snap)
                     }
                     .frame(height: 114)
 
                     // Row 2: Sleep & Recovery Hero Charts (3 equal cards, 240pt)
                     HStack(spacing: 14) {
-                        sleepOverviewCard(snap.latestSleep)
+                        sleepOverviewCard(snap.sleepRecord(forDay: selectedDayKey) ?? (isViewingToday ? snap.latestSleep : nil))
                         restingHRCard(snap.restingHR)
                         hrvCard(snap.hrv)
                     }
@@ -69,25 +127,41 @@ struct DashboardOverviewTab: View {
                 .frame(maxWidth: .infinity, minHeight: 420)
             }
         }
+        .onChange(of: store.selectedOverviewDate) { _, newValue in
+            Task { await store.ensureMonthLoaded(for: newValue) }
+        }
     }
 
     // MARK: - Row 1: Compact KPI Cards
 
     private func runningAbilityKPICard(_ snap: TodaySnapshot) -> some View {
-        let perf = snap.athleticPerformance
+        let dayRA = snap.runningAbilityStats?.metric(forDay: selectedDayKey)?.displayValue
+        let perf = isViewingToday ? snap.athleticPerformance : nil
+        let raValue = perf?.runningAbility ?? dayRA
+        let gradeText = raValue.map { AthleticPerformance(runningAbility: $0).runningAbilityGrade }
         let rankProgress = (perf?.ranking ?? 0) / 100.0
+        let subtitle: String = {
+            if let ranking = perf?.ranking {
+                return String(format: "超过 %.1f%% 跑者", ranking)
+            }
+            if !isViewingToday {
+                return dayRA != nil ? "当日记录" : "当日无记录"
+            }
+            return "暂无排名"
+        }()
+
         return DashCard(
             title: "跑力指数",
             icon: "speedometer",
             accent: .orange,
-            trailing: perf.map(\.runningAbilityGrade)
+            trailing: gradeText
         ) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(perf?.runningAbility.map { String(format: "%.1f", $0) } ?? "--")
+                    Text(raValue.map { String(format: "%.1f", $0) } ?? "--")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
-                    Text(perf?.ranking.map { String(format: "超过 %.1f%% 跑者", $0) } ?? "暂无排名")
+                    Text(subtitle)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -101,24 +175,29 @@ struct DashboardOverviewTab: View {
     }
 
     private func trainingIndexKPICard(_ snap: TodaySnapshot) -> some View {
-        let perf = snap.athleticPerformance
+        let perf = isViewingToday ? snap.athleticPerformance : nil
+        let conditionVal = perf?.condition ?? snap.trainingIndexStats?.metric(forDay: selectedDayKey)?.displayValue
+        let fitnessVal = perf?.fitness ?? snap.fitnessIndexStats?.metric(forDay: selectedDayKey)?.displayValue
+        let fatigueVal = perf?.fatigue ?? snap.fatigueIndexStats?.metric(forDay: selectedDayKey)?.displayValue
+        let label = conditionVal.map { AthleticPerformance(condition: $0).conditionLabel }
+
         return DashCard(
             title: "训练指数",
             icon: "gauge.with.dots.needle.67percent",
             accent: .blue,
-            trailing: perf?.conditionLabel
+            trailing: label
         ) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(perf?.condition.map { String(format: "%+.1f", $0) } ?? "--")
+                Text(conditionVal.map { String(format: "%+.1f", $0) } ?? "--")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                if let f = perf?.fitness, let fa = perf?.fatigue {
+                if let f = fitnessVal, let fa = fatigueVal {
                     HStack(spacing: 6) {
                         softTag(String(format: "体能 %.1f", f), color: .cyan)
                         softTag(String(format: "疲劳 %.1f", fa), color: .purple)
                     }
                 } else {
-                    Text("暂无体能/疲劳数据")
+                    Text(isViewingToday ? "暂无体能/疲劳数据" : "当日无体能/疲劳数据")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -126,41 +205,85 @@ struct DashboardOverviewTab: View {
         }
     }
 
-    private func vo2MaxKPICard(_ body: BodySnapshot?) -> some View {
-        DashCard(title: "最大摄氧量", icon: "lungs.fill", accent: .mint) {
+    private func vo2MaxKPICard(_ snap: TodaySnapshot) -> some View {
+        let exactMetric = snap.vo2MaxStats?.metric(forDay: selectedDayKey)
+        let priorMetric = snap.vo2MaxStats?.latestMetric(onOrBefore: selectedDayKey)
+        let displayVal: Int? = {
+            if isViewingToday, let latest = snap.bodySnapshot?.vo2Max {
+                return latest
+            }
+            if let v = (exactMetric ?? priorMetric)?.displayValue {
+                return Int(v.rounded())
+            }
+            return nil
+        }()
+        let subtitle: String = {
+            if isViewingToday, let t = snap.bodySnapshot?.vo2MaxTime {
+                return "更新于 \(HealthFormat.shortMonthDay(t))"
+            }
+            if exactMetric != nil {
+                return "当日记录"
+            }
+            if let p = priorMetric {
+                return "记录于 \(shortDayLabel(p.day))"
+            }
+            return "暂无数据"
+        }()
+
+        return DashCard(title: "最大摄氧量", icon: "lungs.fill", accent: .mint) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(body?.vo2Max.map(String.init) ?? "--")
+                    Text(displayVal.map(String.init) ?? "--")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
                     Text("ml/kg/min")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-                Text(body?.vo2MaxTime.map { "更新于 \(HealthFormat.shortMonthDay($0))" } ?? "暂无数据")
+                Text(subtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
         }
     }
 
-    private func weightKPICard(_ body: BodySnapshot?) -> some View {
-        DashCard(
+    private func weightKPICard(_ snap: TodaySnapshot) -> some View {
+        let exactWeight = snap.bodyWeightStats?.metric(forDay: selectedDayKey)
+        let priorWeight = snap.bodyWeightStats?.latestMetric(onOrBefore: selectedDayKey)
+        let exactBMI = snap.bmiStats?.metric(forDay: selectedDayKey)
+        let priorBMI = snap.bmiStats?.latestMetric(onOrBefore: selectedDayKey)
+
+        let weightVal: Double? = (isViewingToday ? snap.bodySnapshot?.bodyWeightKg : nil) ?? (exactWeight ?? priorWeight)?.displayValue
+        let bmiVal: Double? = (isViewingToday ? snap.bodySnapshot?.bmi : nil) ?? (exactBMI ?? priorBMI)?.displayValue
+        let subtitle: String = {
+            if isViewingToday, let t = snap.bodySnapshot?.weightTime {
+                return "记录于 \(HealthFormat.shortMonthDay(t))"
+            }
+            if exactWeight != nil {
+                return "当日记录"
+            }
+            if let p = priorWeight {
+                return "记录于 \(shortDayLabel(p.day))"
+            }
+            return "暂无记录时间"
+        }()
+
+        return DashCard(
             title: "体重 & BMI",
             icon: "scalemass.fill",
             accent: .cyan,
-            trailing: body?.bmi.map { String(format: "BMI %.1f", $0) }
+            trailing: bmiVal.map { String(format: "BMI %.1f", $0) }
         ) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(body?.bodyWeightKg.map { String(format: "%.1f", $0) } ?? "--")
+                    Text(weightVal.map { String(format: "%.1f", $0) } ?? "--")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
                     Text("kg")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
-                Text(body?.weightTime.map { "记录于 \(HealthFormat.shortMonthDay($0))" } ?? "暂无记录时间")
+                Text(subtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -171,7 +294,7 @@ struct DashboardOverviewTab: View {
 
     private func sleepOverviewCard(_ sleep: SleepRecord?) -> some View {
         DashCard(
-            title: "昨晚睡眠",
+            title: isViewingToday ? "昨晚睡眠" : "当日睡眠",
             icon: "bed.double.fill",
             accent: .indigo,
             trailing: sleep?.sleepEfficiencyPercent.map { "效率 \($0)%" }
@@ -256,13 +379,16 @@ struct DashboardOverviewTab: View {
     }
 
     private func restingHRCard(_ stats: HealthMetricStats?) -> some View {
-        let recent = Array((stats?.daily ?? []).suffix(7))
-        let rangeText: String? = stats?.sevenDayMinMax.map {
-            String(format: "7日 %.0f–%.0f", $0.0, $0.1)
-        }
+        let recent = stats?.trailingDaily(endingOn: selectedDayKey, limit: 7) ?? []
+        let primary = stats?.metric(forDay: selectedDayKey) ?? (isViewingToday ? stats?.latestDaily : nil)
+        let vals = recent.compactMap(\.displayValue)
+        let rangeText: String? = {
+            guard let lo = vals.min(), let hi = vals.max() else { return nil }
+            return String(format: "7日 %.0f–%.0f", lo, hi)
+        }()
         return DashCard(title: "静息心率", icon: "heart.fill", accent: .red, trailing: rangeText) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(stats?.latestDaily?.avg.map { "\(Int($0.rounded()))" } ?? "--")
+                Text(primary?.avg.map { "\(Int($0.rounded()))" } ?? "--")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("bpm")
@@ -312,17 +438,20 @@ struct DashboardOverviewTab: View {
     }
 
     private func hrvCard(_ stats: HealthMetricStats?) -> some View {
-        let recent = Array((stats?.daily ?? []).suffix(7))
+        let recent = stats?.trailingDaily(endingOn: selectedDayKey, limit: 7) ?? []
+        let primary = stats?.metric(forDay: selectedDayKey) ?? (isViewingToday ? stats?.latestDaily : nil)
+        let recentVals = recent.compactMap(\.displayValue)
         let baselineText: String? = {
-            guard let lo = stats?.latestDaily?.baselineMin,
-                  let hi = stats?.latestDaily?.baselineMax else {
-                return stats?.sevenDayAverage.map { String(format: "7日均 %.0f", $0) }
+            if let lo = primary?.baselineMin, let hi = primary?.baselineMax {
+                return String(format: "基准 %.0f–%.0f", lo, hi)
             }
-            return String(format: "基准 %.0f–%.0f", lo, hi)
+            guard !recentVals.isEmpty else { return nil }
+            let avg = recentVals.reduce(0, +) / Double(recentVals.count)
+            return String(format: "7日均 %.0f", avg)
         }()
         return DashCard(title: "睡眠 HRV", icon: "waveform.path.ecg", accent: .teal, trailing: baselineText) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(stats?.latestDaily?.avg.map { String(format: "%.0f", $0) } ?? "--")
+                Text(primary?.avg.map { String(format: "%.0f", $0) } ?? "--")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("ms")
@@ -373,10 +502,12 @@ struct DashboardOverviewTab: View {
     // MARK: - Row 3: Load Trend, Recent Activities, Predictions
 
     private func trainingLoadCard(_ stats: HealthMetricStats?) -> some View {
-        let recent = Array((stats?.daily ?? []).suffix(7))
-        return DashCard(title: "负荷趋势", icon: "flame.fill", accent: .pink, trailing: "近 7 日") {
+        let recent = stats?.trailingDaily(endingOn: selectedDayKey, limit: 7) ?? []
+        let primary = stats?.metric(forDay: selectedDayKey) ?? (isViewingToday ? stats?.latestDaily : nil)
+        let trailingLabel = isViewingToday ? "近 7 日" : "截至 \(shortDayLabel(selectedDayKey))"
+        return DashCard(title: "负荷趋势", icon: "flame.fill", accent: .pink, trailing: trailingLabel) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(stats?.latestDaily?.displayValue.map { String(format: "%.0f", $0) } ?? "--")
+                Text(primary?.displayValue.map { String(format: "%.0f", $0) } ?? "--")
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .monospacedDigit()
                 Text("当前负荷")
@@ -425,8 +556,8 @@ struct DashboardOverviewTab: View {
     }
 
     private func recentActivitiesCard(_ snap: TodaySnapshot) -> some View {
-        let items = Array(snap.activities.prefix(3))
-        return DashCard(title: "最近运动", icon: "figure.run", accent: .orange, trailing: "查看详情") {
+        let items = snap.activities(onOrBefore: selectedDayKey, limit: 3)
+        return DashCard(title: isViewingToday ? "最近运动" : "截至当日运动", icon: "figure.run", accent: .orange, trailing: "查看详情") {
             if !items.isEmpty {
                 VStack(spacing: 6) {
                     ForEach(items) { act in

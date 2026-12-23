@@ -150,6 +150,53 @@ public enum CloudSyncClient {
         return try JSONDecoder().decode(SyncCursor.self, from: data)
     }
 
+    /// Fetches historical sleep, daily metrics, and activities in `[startDay, endDay]` from CDT-server.
+    public static func fetchHistory(
+        startDay: String,
+        endDay: String,
+        baseURL: String,
+        token: String
+    ) async throws -> CloudHistoryResponse {
+        guard let base = normalizeBaseURL(baseURL) else {
+            throw CloudSyncError.invalidBaseURL
+        }
+        let cleanToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanToken.isEmpty else {
+            throw CloudSyncError.missingToken
+        }
+
+        var components = URLComponents(url: base.appendingPathComponent("api/wearbar/history"), resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            URLQueryItem(name: "start_day", value: startDay),
+            URLQueryItem(name: "end_day", value: endDay)
+        ]
+        guard let url = components.url else {
+            throw CloudSyncError.invalidBaseURL
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        req.setValue("Bearer \(cleanToken)", forHTTPHeaderField: "Authorization")
+
+        let data: Data
+        let resp: URLResponse
+        do {
+            (data, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            throw CloudSyncError.network(error)
+        }
+
+        guard let http = resp as? HTTPURLResponse else {
+            throw CloudSyncError.httpStatus(0, "无效响应")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let snippet = String(data: data.prefix(200), encoding: .utf8) ?? ""
+            throw CloudSyncError.httpStatus(http.statusCode, snippet)
+        }
+        return try LocalHistoryStore.makeDecoder().decode(CloudHistoryResponse.self, from: data)
+    }
+
     /// Pushes normalized health data to CDT-server (`POST /api/wearbar/sync`).
     /// Accepts either a CDT session JWT or a read-write `cdt_mcp_...` token with `health` scope.
     public static func pushSync(

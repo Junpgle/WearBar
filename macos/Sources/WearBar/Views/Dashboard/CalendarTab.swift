@@ -9,11 +9,36 @@ struct CalendarTab: View {
     private let weekdayHeaders = ["一", "二", "三", "四", "五", "六", "日"]
     private let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 7)
 
+    private var displayedMonthKey: String {
+        PersistedHealthArchive.monthKey(for: displayedMonth)
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
                 ApplePageHeader(title: "日历", subtitle: monthTitle) {
                     HStack(spacing: 6) {
+                        if store.loadingMonthKey == displayedMonthKey {
+                            HStack(spacing: 4) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("加载中")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.trailing, 4)
+                        }
+
+                        Button {
+                            Task { await store.ensureMonthLoaded(for: displayedMonth, force: true) }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                        .wearBarGlassButton()
+                        .controlSize(.small)
+                        .disabled(store.loadingMonthKey != nil)
+                        .help("重新加载本月历史")
+
                         Button { shiftMonth(-1) } label: {
                             Image(systemName: "chevron.left")
                         }
@@ -64,6 +89,12 @@ struct CalendarTab: View {
 
             dayInspector
                 .frame(width: 330)
+        }
+        .onAppear {
+            Task { await store.ensureMonthLoaded(for: displayedMonth) }
+        }
+        .onChange(of: displayedMonth) { _, newMonth in
+            Task { await store.ensureMonthLoaded(for: newMonth) }
         }
     }
 
@@ -158,8 +189,17 @@ struct CalendarTab: View {
     private var dayInspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text(selectedDayKey)
-                    .font(.title2.weight(.bold).monospacedDigit())
+                HStack(alignment: .center) {
+                    Text(selectedDayKey)
+                        .font(.title2.weight(.bold).monospacedDigit())
+                    Spacer()
+                    Button("在仪表盘查看此日") {
+                        store.selectedOverviewDate = HealthFormat.parseDayKey(selectedDayKey) ?? Date()
+                        store.selectedDashboardTab = .overview
+                    }
+                    .wearBarGlassButton()
+                    .controlSize(.small)
+                }
 
                 if let sleep = sleepRecord(forDay: selectedDayKey) {
                     DashCard(title: "睡眠", icon: "bed.double.fill", accent: .indigo, trailing: sleep.sleepScore.map { "\($0) 分" }) {
@@ -182,6 +222,22 @@ struct CalendarTab: View {
                     inspectorTile("静息心率", rhr.map { "\(Int($0.rounded())) bpm" } ?? "--", .red)
                     inspectorTile("HRV", hrv.map { "\(Int($0.rounded())) ms" } ?? "--", .teal)
                     inspectorTile("负荷", load.map { String(format: "%.0f", $0) } ?? "--", .pink)
+                }
+
+                let dayVO2 = store.snapshot?.vo2MaxStats?.metric(forDay: selectedDayKey)?.displayValue
+                let dayWeight = store.snapshot?.bodyWeightStats?.metric(forDay: selectedDayKey)?.displayValue
+                let dayBMI = store.snapshot?.bmiStats?.metric(forDay: selectedDayKey)?.displayValue
+                if dayVO2 != nil || dayWeight != nil || dayBMI != nil {
+                    HStack(spacing: 10) {
+                        if let vo2 = dayVO2 {
+                            inspectorTile("VO2Max", "\(Int(vo2.rounded()))", .mint)
+                        }
+                        if dayWeight != nil || dayBMI != nil {
+                            let wtText = dayWeight.map { String(format: "%.1f kg", $0) } ?? "--"
+                            let bmiText = dayBMI.map { String(format: " / %.1f", $0) } ?? ""
+                            inspectorTile("体重 / BMI", "\(wtText)\(bmiText)", .cyan)
+                        }
+                    }
                 }
 
                 let acts = activities(forDay: selectedDayKey)

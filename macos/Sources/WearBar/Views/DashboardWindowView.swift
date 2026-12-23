@@ -35,18 +35,23 @@ struct DashboardWindowView: View {
             }
         } detail: {
             Group {
-                if store.authState != .authenticated {
+                if store.authState != .authenticated && store.snapshot == nil {
                     unauthenticatedPlaceholder
                 } else {
-                    switch store.selectedDashboardTab {
-                    case .overview:
-                        DashboardOverviewTab(store: store)
-                    case .analytics:
-                        AnalyticsTab(store: store)
-                    case .activities:
-                        ActivitiesTab(store: store)
-                    case .calendar:
-                        CalendarTab(store: store)
+                    VStack(spacing: 0) {
+                        if store.authState != .authenticated {
+                            offlineCacheBanner
+                        }
+                        switch store.selectedDashboardTab {
+                        case .overview:
+                            DashboardOverviewTab(store: store)
+                        case .analytics:
+                            AnalyticsTab(store: store)
+                        case .activities:
+                            ActivitiesTab(store: store)
+                        case .calendar:
+                            CalendarTab(store: store)
+                        }
                     }
                 }
             }
@@ -214,6 +219,25 @@ struct DashboardWindowView: View {
             }
             .help("前往设置配置阿里云同步")
         }
+    }
+
+    private var offlineCacheBanner: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.arrow.circlepath")
+                .foregroundStyle(.orange)
+            Text("华为凭证未生效，当前展示本机缓存历史")
+                .font(.caption.weight(.medium))
+            Spacer()
+            Button("重新授权") {
+                NSApp.activate(ignoringOtherApps: true)
+                openWindow(id: "auth")
+            }
+            .wearBarGlassButton()
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.10))
     }
 
     private var unauthenticatedPlaceholder: some View {
