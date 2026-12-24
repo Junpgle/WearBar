@@ -48,9 +48,16 @@ public final class AppConfig: ObservableObject {
         static let requireTouchIDOnOpen = "wearbar.requireTouchIDOnOpen"
         static let cdtUsername = "wearbar.cdtUsername"
         static let autoReloginEnabled = "wearbar.autoReloginEnabled"
+        static let huaweiSessionCleared = "wearbar.huaweiSessionCleared"
     }
 
     private let defaults: UserDefaults
+
+    // Do not re-import an unrelated legacy session after an explicit sign-out.
+    var huaweiSessionCleared: Bool {
+        get { defaults.bool(forKey: Keys.huaweiSessionCleared) }
+        set { defaults.set(newValue, forKey: Keys.huaweiSessionCleared) }
+    }
 
     public var cloudBaseURL: String { Self.cdtBaseURL }
 

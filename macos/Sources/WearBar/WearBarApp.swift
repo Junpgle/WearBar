@@ -1,26 +1,28 @@
 import AppKit
 import SwiftUI
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    let config = AppConfig()
+    lazy var store = HealthStore(config: config)
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Keep WearBar purely in the macOS menu bar without a Dock icon.
         NSApp.setActivationPolicy(.accessory)
+        // The updated app may need to present a Keychain permission dialog.
+        store.start()
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        store.applicationBecameActive()
     }
 }
 
 @main
 struct WearBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @StateObject private var config: AppConfig
-    @StateObject private var store: HealthStore
-
-    init() {
-        let appConfig = AppConfig()
-        _config = StateObject(wrappedValue: appConfig)
-        let healthStore = HealthStore(config: appConfig)
-        _store = StateObject(wrappedValue: healthStore)
-        healthStore.start()
-    }
+    private var config: AppConfig { appDelegate.config }
+    private var store: HealthStore { appDelegate.store }
 
     var body: some Scene {
         MenuBarExtra {

@@ -6,8 +6,21 @@ public enum KeychainError: LocalizedError {
     case encodingFailed
     case invalidPayload
 
+    var isTemporarilyUnavailable: Bool {
+        switch self {
+        case .unexpectedStatus(errSecInteractionNotAllowed), .unexpectedStatus(errSecNotAvailable):
+            return true
+        default:
+            return false
+        }
+    }
+
     public var errorDescription: String? {
         switch self {
+        case .unexpectedStatus(errSecUserCanceled), .unexpectedStatus(errSecAuthFailed):
+            return "未获准访问钥匙串。请重试并在 macOS 提示时允许 WearBar 访问。"
+        case .unexpectedStatus(errSecInteractionNotAllowed), .unexpectedStatus(errSecNotAvailable):
+            return "钥匙串暂不可用。请解锁 Mac 后重试。"
         case .unexpectedStatus(let status):
             return "Keychain 操作失败 (status=\(status))"
         case .encodingFailed:
@@ -67,20 +80,24 @@ public enum KeychainStore {
         )
     }
 
-    public static func loadHTCCredentials() -> HTCAuthCredentials? {
-        guard let raw = readGenericPassword(service: wearBarHTCService, account: wearBarHTCAccount) else {
+    /// Only an absent item should trigger first-run import from another service.
+    public static func loadHTCCredentials() throws -> HTCAuthCredentials? {
+        guard let raw = try readGenericPassword(service: wearBarHTCService, account: wearBarHTCAccount) else {
             return nil
         }
-        return decodeBase64Credentials(raw)
+        guard let credentials = decodeBase64Credentials(raw) else {
+            throw KeychainError.invalidPayload
+        }
+        return credentials
     }
 
-    public static func deleteHTCCredentials() {
-        deleteGenericPassword(service: wearBarHTCService, account: wearBarHTCAccount)
+    public static func deleteHTCCredentials() throws {
+        try deleteGenericPassword(service: wearBarHTCService, account: wearBarHTCAccount)
     }
 
     /// Reads the existing Keychain item written by the reference HuaweiTrainingCampMCP project.
-    public static func importFromHuaweiTrainingCampMCP() -> HTCAuthCredentials? {
-        guard let raw = readGenericPassword(service: legacyHTCService, account: legacyHTCAccount) else {
+    public static func importFromHuaweiTrainingCampMCP() throws -> HTCAuthCredentials? {
+        guard let raw = try readGenericPassword(service: legacyHTCService, account: legacyHTCAccount) else {
             return nil
         }
         return decodeBase64Credentials(raw)
@@ -118,7 +135,7 @@ public enum KeychainStore {
     }
 
     public static func loadHuaweiLogin() -> HuaweiLoginCredentials? {
-        guard let data = readGenericPassword(service: huaweiLoginService, account: huaweiLoginAccount),
+        guard let data = try? readGenericPassword(service: huaweiLoginService, account: huaweiLoginAccount),
               let creds = try? JSONDecoder().decode(HuaweiLoginCredentials.self, from: data),
               creds.isValid else {
             return nil
@@ -127,7 +144,7 @@ public enum KeychainStore {
     }
 
     public static func deleteHuaweiLogin() {
-        deleteGenericPassword(service: huaweiLoginService, account: huaweiLoginAccount)
+        try? deleteGenericPassword(service: huaweiLoginService, account: huaweiLoginAccount)
     }
 
     // MARK: - Cloud Sync Token
@@ -135,7 +152,7 @@ public enum KeychainStore {
     public static func saveCloudToken(_ token: String) throws {
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
-            deleteGenericPassword(service: cloudTokenService, account: cloudTokenAccount)
+            try deleteGenericPassword(service: cloudTokenService, account: cloudTokenAccount)
             return
         }
         guard let data = trimmed.data(using: .utf8) else {
@@ -149,7 +166,7 @@ public enum KeychainStore {
     }
 
     public static func loadCloudToken() -> String {
-        guard let data = readGenericPassword(service: cloudTokenService, account: cloudTokenAccount),
+        guard let data = try? readGenericPassword(service: cloudTokenService, account: cloudTokenAccount),
               let token = String(data: data, encoding: .utf8) else {
             return ""
         }
@@ -185,7 +202,7 @@ public enum KeychainStore {
         throw KeychainError.unexpectedStatus(updateStatus)
     }
 
-    private static func readGenericPassword(service: String, account: String) -> Data? {
+    private static func readGenericPassword(service: String, account: String) throws -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -195,18 +212,21 @@ public enum KeychainStore {
         ]
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else {
-            return nil
-        }
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
+        guard let data = result as? Data else { throw KeychainError.invalidPayload }
         return data
     }
 
-    private static func deleteGenericPassword(service: String, account: String) {
+    private static func deleteGenericPassword(service: String, account: String) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw KeychainError.unexpectedStatus(status)
+        }
     }
 }

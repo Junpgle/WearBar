@@ -183,7 +183,7 @@ struct DashboardWindowView: View {
         case .synced(let date): return "已同步 \(HealthFormat.shortTime(date))"
         case .syncing: return "正在同步云端…"
         case .failed: return "云端同步失败"
-        case .notConfigured: return "仅本地模式"
+        case .notConfigured: return "未连接 CDT 云同步"
         case .idle: return "准备就绪"
         }
     }
@@ -225,15 +225,16 @@ struct DashboardWindowView: View {
         HStack(spacing: 10) {
             Image(systemName: "clock.arrow.circlepath")
                 .foregroundStyle(.orange)
-            Text("华为凭证未生效，当前展示本机缓存历史")
-                .font(.caption.weight(.medium))
-            Spacer()
-            Button("重新授权") {
-                NSApp.activate(ignoringOtherApps: true)
-                openWindow(id: "auth")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(store.authState.title) · 显示本地历史")
+                    .font(.caption.weight(.medium))
+                if case .keychainUnavailable(let message) = store.authState {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
             }
-            .wearBarGlassButton()
-            .controlSize(.small)
+            Spacer()
+            HuaweiSessionActions(store: store, compact: true)
+                .controlSize(.small)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
@@ -245,24 +246,16 @@ struct DashboardWindowView: View {
             Image(systemName: "key.icloud")
                 .font(.system(size: 46))
                 .foregroundStyle(.pink)
-            Text(store.authState == .expired401 ? "华为登录凭证已过期 (HTTP 401)" : "尚未授权华为运动健康")
+            Text(store.authState.title)
                 .font(.title3.weight(.semibold))
-            Text("请打开内置浏览器手动登录华为运动健康训练营，或直接导入本机已有的 HuaweiTrainingCampMCP 凭证。")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-            HStack(spacing: 12) {
-                Button("打开网页授权") {
-                    NSApp.activate(ignoringOtherApps: true)
-                    openWindow(id: "auth")
-                }
-                .wearBarGlassButton(prominent: true)
-                Button("导入已有凭证") {
-                    _ = store.importLegacyCredentials()
-                }
-                .wearBarGlassButton()
+            if let detail = store.authState.detail {
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
             }
+            HuaweiSessionActions(store: store)
         }
         .padding(40)
     }
