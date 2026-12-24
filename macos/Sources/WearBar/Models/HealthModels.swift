@@ -31,7 +31,7 @@ public struct SleepFragment: Codable, Sendable, Equatable, Identifiable {
 
     public let startTime: Date
     public let endTime: Date
-    /// Huawei sleep_state values: 1=light, 2=deep, 3=awake/REM (varies by firmware), 4=REM/awake.
+    /// Huawei sleep_state values: 1=light, 2=REM, 3=deep, 4=awake, 5=nap.
     /// We keep raw value and map cleanly in UI.
     public let state: Int
 
@@ -827,6 +827,7 @@ public struct CloudHistoryResponse: Codable, Sendable {
 
 public struct TodaySnapshot: Sendable, Equatable {
     public let sleepRecords: [SleepRecord]
+    let sleepByDay: [String: DailySleep]
     public let restingHR: HealthMetricStats?
     public let hrv: HealthMetricStats?
     public let athleticPerformance: AthleticPerformance?
@@ -862,6 +863,11 @@ public struct TodaySnapshot: Sendable, Equatable {
         fetchedAt: Date
     ) {
         self.sleepRecords = sleepRecords
+        var grouped: [String: [SleepRecord]] = [:]
+        for record in sleepRecords {
+            if let key = record.localDayKey { grouped[key, default: []].append(record) }
+        }
+        self.sleepByDay = grouped.mapValues(DailySleep.init(records:))
         self.restingHR = restingHR
         self.hrv = hrv
         self.athleticPerformance = athleticPerformance
@@ -879,13 +885,13 @@ public struct TodaySnapshot: Sendable, Equatable {
         self.fetchedAt = fetchedAt
     }
 
-    public var latestSleep: SleepRecord? { sleepRecords.last }
+    public var latestSleep: SleepRecord? { sleepRecords.last(where: \.isMainSleep) }
     public var latestRHR: DailyMetric? { restingHR?.latestDaily }
     public var latestHRV: DailyMetric? { hrv?.latestDaily }
     public var latestTrainingLoad: DailyMetric? { trainingLoadStats?.latestDaily }
 
     public func sleepRecord(forDay dayKey: String) -> SleepRecord? {
-        sleepRecords.last(where: { $0.localDayKey == dayKey })
+        sleepByDay[dayKey]?.night
     }
 
     public func activities(onOrBefore dayKey: String, limit: Int) -> [ActivityRecord] {

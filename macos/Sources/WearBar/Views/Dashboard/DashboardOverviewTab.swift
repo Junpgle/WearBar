@@ -94,7 +94,7 @@ struct DashboardOverviewTab: View {
 
                     // Row 2: Sleep & Recovery Hero Charts (3 equal cards, 240pt)
                     HStack(spacing: 14) {
-                        sleepOverviewCard(snap.sleepRecord(forDay: selectedDayKey) ?? (isViewingToday ? snap.latestSleep : nil))
+                        SleepOverviewCard(day: snap.sleepByDay[selectedDayKey], isToday: isViewingToday)
                         restingHRCard(snap.restingHR)
                         hrvCard(snap.hrv)
                     }
@@ -291,92 +291,6 @@ struct DashboardOverviewTab: View {
     }
 
     // MARK: - Row 2: Sleep & Recovery Hero Charts
-
-    private func sleepOverviewCard(_ sleep: SleepRecord?) -> some View {
-        DashCard(
-            title: isViewingToday ? "昨晚睡眠" : "当日睡眠",
-            icon: "bed.double.fill",
-            accent: .indigo,
-            trailing: sleep?.sleepEfficiencyPercent.map { "效率 \($0)%" }
-        ) {
-            if let sleep {
-                HStack(alignment: .firstTextBaseline) {
-                    HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(sleep.sleepScore.map(String.init) ?? "--")
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                        Text("分")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text(HealthFormat.sleepDuration(sleep.totalSleepMinutes))
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                        Text("\(HealthFormat.shortTime(sleep.fallAsleepTime)) – \(HealthFormat.shortTime(sleep.wakeupTime))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if !sleep.fragments.isEmpty {
-                    Chart(sleep.fragments) { frag in
-                        RectangleMark(
-                            xStart: .value("开始", frag.startTime),
-                            xEnd: .value("结束", frag.endTime),
-                            y: .value("阶段", sleepStageLabel(frag.state))
-                        )
-                        .foregroundStyle(sleepStageColor(frag.state))
-                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                    }
-                    .chartXAxis {
-                        AxisMarks(values: .automatic(desiredCount: 4)) {
-                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
-                                .foregroundStyle(Color.primary.opacity(0.06))
-                            AxisValueLabel(format: .dateTime.hour().minute())
-                                .font(.caption2)
-                        }
-                    }
-                    .chartYAxis {
-                        AxisMarks {
-                            AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                                .foregroundStyle(Color.primary.opacity(0.05))
-                            AxisValueLabel().font(.caption2)
-                        }
-                    }
-                    .frame(maxHeight: .infinity)
-                } else {
-                    HStack(spacing: 8) {
-                        softTag("深睡 \(sleep.deepSleepMinutes.map { "\($0)m" } ?? "--")", color: .indigo)
-                        softTag("浅睡 \(sleep.lightSleepMinutes.map { "\($0)m" } ?? "--")", color: .blue)
-                        softTag("REM \(sleep.dreamSleepMinutes.map { "\($0)m" } ?? "--")", color: .cyan)
-                    }
-                }
-            } else {
-                emptyHint("暂无睡眠记录")
-            }
-        }
-    }
-
-    private func sleepStageLabel(_ state: Int) -> String {
-        switch state {
-        case 1: return "浅睡"
-        case 2: return "深睡"
-        case 3: return "REM"
-        case 4: return "清醒"
-        default: return "其他"
-        }
-    }
-
-    private func sleepStageColor(_ state: Int) -> Color {
-        switch state {
-        case 1: return Color(red: 0.04, green: 0.52, blue: 1.0)
-        case 2: return Color(red: 0.37, green: 0.36, blue: 0.90)
-        case 3: return Color(red: 0.39, green: 0.82, blue: 1.0)
-        case 4: return .orange
-        default: return .gray
-        }
-    }
 
     private func restingHRCard(_ stats: HealthMetricStats?) -> some View {
         let recent = stats?.trailingDaily(endingOn: selectedDayKey, limit: 7) ?? []

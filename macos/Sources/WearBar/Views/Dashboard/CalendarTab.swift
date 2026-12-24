@@ -203,7 +203,7 @@ struct CalendarTab: View {
 
                 if let sleep = sleepRecord(forDay: selectedDayKey) {
                     DashCard(title: "睡眠", icon: "bed.double.fill", accent: .indigo, trailing: sleep.sleepScore.map { "\($0) 分" }) {
-                        Text("总睡眠 \(HealthFormat.sleepDuration(sleep.totalSleepMinutes)) · 效率 \(sleep.sleepEfficiencyPercent.map { "\($0)%" } ?? "--")")
+                        Text("夜间睡眠 \(HealthFormat.sleepDuration(sleep.totalSleepMinutes)) · 效率 \(sleep.sleepEfficiencyPercent.map { "\($0)%" } ?? "--")")
                             .font(.caption)
                         HStack(spacing: 10) {
                             Text("深 \(sleep.deepSleepMinutes.map { "\($0)m" } ?? "--")")
@@ -213,6 +213,10 @@ struct CalendarTab: View {
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     }
+                }
+
+                if let day = store.snapshot?.sleepByDay[selectedDayKey], !day.naps.isEmpty {
+                    NapButton(day: day)
                 }
 
                 HStack(spacing: 10) {
@@ -298,6 +302,6 @@ struct CalendarTab: View {
     }
 
     private func sleepRecord(forDay key: String) -> SleepRecord? {
-        (store.snapshot?.sleepRecords ?? []).first { $0.localDayKey == key }
+        store.snapshot?.sleepRecord(forDay: key)
     }
 }
