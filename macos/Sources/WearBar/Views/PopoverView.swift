@@ -6,6 +6,8 @@ struct PopoverView: View {
     @ObservedObject var config: AppConfig
     @ObservedObject var updateStore: UpdateStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sleepBarRevealed = false
 
     private let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
@@ -16,10 +18,12 @@ struct PopoverView: View {
 
                 if let release = updateStore.visibleUpdate {
                     updateBanner(release)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
 
                 if store.authState != .authenticated {
                     authBanner
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
                 }
 
                 if let error = store.lastError, store.authState == .authenticated {
@@ -38,10 +42,14 @@ struct PopoverView: View {
 
                 if let snap = store.snapshot {
                     sleepCard(snap.sleepByDay[HealthFormat.dayKey(Date())])
+                        .wearBarStaggeredAppear(index: 0, yOffset: 8)
                     recoveryGrid(snap)
+                        .wearBarStaggeredAppear(index: 1, yOffset: 8)
                     compactMetricsStrip(snap)
+                        .wearBarStaggeredAppear(index: 2, yOffset: 8)
                     if !snap.activities.isEmpty {
                         recentActivitiesCard(Array(snap.activities.prefix(2)))
+                            .wearBarStaggeredAppear(index: 3, yOffset: 8)
                     }
                 } else if store.authState == .authenticated {
                     VStack(spacing: 8) {
@@ -63,10 +71,22 @@ struct PopoverView: View {
                 Divider().opacity(0.45)
                 footerSection
             }
+            .animation(WearBarMotion.smooth, value: updateStore.visibleUpdate)
+            .animation(WearBarMotion.smooth, value: store.authState)
         }
         .padding(14)
         .frame(width: 368)
         .background(LiquidGlassAmbientBackground())
+        .onAppear {
+            guard !sleepBarRevealed else { return }
+            if reduceMotion {
+                sleepBarRevealed = true
+            } else {
+                withAnimation(WearBarMotion.gauge.delay(0.08)) {
+                    sleepBarRevealed = true
+                }
+            }
+        }
     }
 
     // MARK: - Header
@@ -87,6 +107,7 @@ struct PopoverView: View {
                     Text("WearBar")
                         .font(.subheadline.weight(.bold))
                     syncBadge
+                        .animation(WearBarMotion.snappy, value: store.syncState)
                 }
                 if let fetched = store.snapshot?.fetchedAt {
                     Text("更新于 \(HealthFormat.shortTime(fetched))")
@@ -250,6 +271,7 @@ struct PopoverView: View {
                     Text(sleep.sleepScore.map(String.init) ?? "--")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                     Text("分")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -289,11 +311,12 @@ struct PopoverView: View {
         if let deep = sleep.deepSleepMinutes, let light = sleep.lightSleepMinutes,
            let rem = sleep.dreamSleepMinutes, deep + light + rem > 0 {
             let total = CGFloat(deep + light + rem)
+            let progress: CGFloat = (reduceMotion || sleepBarRevealed) ? 1 : 0
             GeometryReader { geo in
                 HStack(spacing: 0) {
-                    Color.indigo.frame(width: geo.size.width * CGFloat(deep) / total)
-                    Color.blue.frame(width: geo.size.width * CGFloat(light) / total)
-                    Color.cyan.frame(width: geo.size.width * CGFloat(rem) / total)
+                    Color.indigo.frame(width: geo.size.width * CGFloat(deep) / total * progress)
+                    Color.blue.frame(width: geo.size.width * CGFloat(light) / total * progress)
+                    Color.cyan.frame(width: geo.size.width * CGFloat(rem) / total * progress)
                 }
                 .clipShape(Capsule())
             }
@@ -356,6 +379,7 @@ struct PopoverView: View {
                 Text(value)
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .contentTransition(.numericText())
                 Text(unit)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
@@ -394,6 +418,7 @@ struct PopoverView: View {
                         Text(pair.1)
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                             .monospacedDigit()
+                            .contentTransition(.numericText())
                     }
                     .frame(maxWidth: .infinity)
                 }

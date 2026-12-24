@@ -19,6 +19,7 @@ struct SleepOverviewCard: View {
                         Text(sleep.sleepScore.map(String.init) ?? "--")
                             .font(.system(size: 30, weight: .bold, design: .rounded))
                             .monospacedDigit()
+                            .wearBarNumeric(value: sleep.sleepScore)
                         Text("分")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -27,6 +28,7 @@ struct SleepOverviewCard: View {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(HealthFormat.sleepDuration(sleep.totalSleepMinutes))
                             .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .wearBarNumeric(value: sleep.totalSleepMinutes)
                         Text("\(HealthFormat.shortTime(sleep.fallAsleepTime)) – \(HealthFormat.shortTime(sleep.wakeupTime))")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -80,6 +82,7 @@ struct NapButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .wearBarHoverLift(scale: 1.02, yOffset: 0)
         .help("查看各次小睡的时间和时长")
         .popover(isPresented: $showingDetails) {
             NapDetails(day: day)
@@ -159,6 +162,7 @@ private struct SleepTimeline: View {
             }
         }
         .frame(maxHeight: .infinity)
+        .wearBarChartReveal(direction: .leadingToTrailing, delay: 0.10, trigger: sleep.recordID)
     }
 
     private func sleepStageLabel(_ state: Int) -> String {

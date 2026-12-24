@@ -67,12 +67,17 @@ struct ActivitiesTab: View {
 
             if let selected = store.selectedActivityForDetail {
                 Divider()
+                    .transition(.opacity)
                 ActivityDetailPane(store: store, activity: selected) {
-                    store.selectedActivityForDetail = nil
+                    withAnimation(WearBarMotion.smooth) {
+                        store.selectedActivityForDetail = nil
+                    }
                 }
                 .frame(width: 400)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .animation(WearBarMotion.smooth, value: store.selectedActivityForDetail?.activityID)
     }
 
     private var filterControls: some View {
@@ -136,6 +141,7 @@ struct ActivitiesTab: View {
                 statBlock("累计爬升", String(format: "%.1f m", totalAscent))
                 statBlock("平均配速", HealthFormat.pace(avgPace))
             }
+            .animation(WearBarMotion.snappy, value: acts.count)
 
             if !acts.isEmpty {
                 let chronological = acts.sorted { ($0.startTime ?? $0.endTime ?? .distantPast) < ($1.startTime ?? $1.endTime ?? .distantPast) }
@@ -158,6 +164,11 @@ struct ActivitiesTab: View {
                     }
                 }
                 .frame(height: 150)
+                .wearBarChartReveal(
+                    direction: .bottomToTop,
+                    delay: 0.08,
+                    trigger: chronological.map(\.activityID)
+                )
             }
         }
     }
@@ -170,6 +181,7 @@ struct ActivitiesTab: View {
             Text(value)
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .monospacedDigit()
+                .contentTransition(.numericText())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -187,7 +199,9 @@ struct ActivitiesTab: View {
                     ForEach(acts) { act in
                         let isSelected = store.selectedActivityForDetail?.activityID == act.activityID
                         Button {
-                            store.selectedActivityForDetail = act
+                            withAnimation(WearBarMotion.smooth) {
+                                store.selectedActivityForDetail = act
+                            }
                         } label: {
                             HStack(spacing: 12) {
                                 ZStack {
@@ -357,6 +371,11 @@ struct ActivityDetailPane: View {
                         }
                         .chartYScale(domain: .automatic(includesZero: false))
                         .frame(height: 175)
+                        .wearBarChartReveal(
+                            direction: .leadingToTrailing,
+                            delay: 0.06,
+                            trigger: "\(activity.activityID)-\(selectedChart.rawValue)-\(series.count)"
+                        )
                     } else {
                         Text("此项运动无高频 \(selectedChart.rawValue) 采样")
                             .font(.caption)
@@ -367,6 +386,7 @@ struct ActivityDetailPane: View {
 
                 if !activity.paceMap.isEmpty {
                     let splits = activity.paceMap.sorted { (Int($0.key) ?? 0) < (Int($1.key) ?? 0) }
+                    let maxSec = splits.map(\.value).max() ?? 0
                     DashCard(title: "每公里配速", icon: "flag.checkered", accent: .orange) {
                         VStack(spacing: 7) {
                             ForEach(splits, id: \.key) { km, sec in
@@ -374,14 +394,8 @@ struct ActivityDetailPane: View {
                                     Text("第 \(km) km")
                                         .font(.caption.weight(.medium))
                                         .frame(width: 60, alignment: .leading)
-                                    GeometryReader { geo in
-                                        let maxSec = splits.map(\.value).max() ?? sec
-                                        let ratio = maxSec > 0 ? sec / maxSec : 0
-                                        Capsule()
-                                            .fill(Color.orange.gradient)
-                                            .frame(width: max(10, geo.size.width * ratio))
-                                    }
-                                    .frame(height: 9)
+                                    SplitPaceBar(ratio: maxSec > 0 ? sec / maxSec : 0)
+                                        .frame(height: 9)
                                     Text(HealthFormat.pace(sec))
                                         .font(.caption.monospacedDigit())
                                         .frame(width: 50, alignment: .trailing)
@@ -450,5 +464,37 @@ struct ActivityDetailPane: View {
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .wearBarGlassCard(cornerRadius: 14)
+    }
+}
+
+private struct SplitPaceBar: View {
+    let ratio: Double
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animatedRatio: Double = 0
+
+    var body: some View {
+        let clamped = max(0, min(1, ratio))
+        GeometryReader { geo in
+            Capsule()
+                .fill(Color.orange.gradient)
+                .frame(width: max(10, geo.size.width * animatedRatio))
+        }
+        .onAppear {
+            updateRatio(clamped)
+        }
+        .onChange(of: clamped) { _, newValue in
+            updateRatio(newValue)
+        }
+    }
+
+    private func updateRatio(_ target: Double) {
+        if reduceMotion {
+            animatedRatio = target
+        } else {
+            withAnimation(WearBarMotion.gauge) {
+                animatedRatio = target
+            }
+        }
     }
 }

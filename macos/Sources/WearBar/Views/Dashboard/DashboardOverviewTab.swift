@@ -82,6 +82,7 @@ struct DashboardOverviewTab: View {
                             }
                         }
                     }
+                    .wearBarStaggeredAppear(index: 0)
 
                     // Row 1: Compact Apple Health KPI Strip (4 equal cards, 114pt)
                     HStack(spacing: 14) {
@@ -91,6 +92,7 @@ struct DashboardOverviewTab: View {
                         weightKPICard(snap)
                     }
                     .frame(height: 114)
+                    .wearBarStaggeredAppear(index: 1)
 
                     // Row 2: Sleep & Recovery Hero Charts (3 equal cards, 240pt)
                     HStack(spacing: 14) {
@@ -99,6 +101,7 @@ struct DashboardOverviewTab: View {
                         hrvCard(snap.hrv)
                     }
                     .frame(height: 240)
+                    .wearBarStaggeredAppear(index: 2)
 
                     // Row 3: Load Trend, Recent Activities, Predictions (3 equal cards, 224pt)
                     HStack(spacing: 14) {
@@ -107,6 +110,7 @@ struct DashboardOverviewTab: View {
                         predictionsCard(snap.athleticPerformance)
                     }
                     .frame(height: 224)
+                    .wearBarStaggeredAppear(index: 3)
 
                     // Row 4: Heart Rate Zones & Personal Bests (2 equal cards, 196pt)
                     HStack(spacing: 14) {
@@ -114,6 +118,7 @@ struct DashboardOverviewTab: View {
                         personalBestsCard(snap.personalBests)
                     }
                     .frame(height: 196)
+                    .wearBarStaggeredAppear(index: 4)
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 20)
@@ -161,6 +166,7 @@ struct DashboardOverviewTab: View {
                     Text(raValue.map { String(format: "%.1f", $0) } ?? "--")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .wearBarNumeric(value: selectedDayKey)
                     Text(subtitle)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -191,6 +197,7 @@ struct DashboardOverviewTab: View {
                 Text(conditionVal.map { String(format: "%+.1f", $0) } ?? "--")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .wearBarNumeric(value: selectedDayKey)
                 if let f = fitnessVal, let fa = fatigueVal {
                     HStack(spacing: 6) {
                         softTag(String(format: "体能 %.1f", f), color: .cyan)
@@ -236,6 +243,7 @@ struct DashboardOverviewTab: View {
                     Text(displayVal.map(String.init) ?? "--")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .wearBarNumeric(value: selectedDayKey)
                     Text("ml/kg/min")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -279,6 +287,7 @@ struct DashboardOverviewTab: View {
                     Text(weightVal.map { String(format: "%.1f", $0) } ?? "--")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
+                        .wearBarNumeric(value: selectedDayKey)
                     Text("kg")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -305,6 +314,7 @@ struct DashboardOverviewTab: View {
                 Text(primary?.avg.map { "\(Int($0.rounded()))" } ?? "--")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .wearBarNumeric(value: selectedDayKey)
                 Text("bpm")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -345,6 +355,7 @@ struct DashboardOverviewTab: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
+                .wearBarChartReveal(direction: .leadingToTrailing, delay: 0.14, trigger: selectedDayKey)
             } else {
                 emptyHint("暂无静息心率数据")
             }
@@ -368,6 +379,7 @@ struct DashboardOverviewTab: View {
                 Text(primary?.avg.map { String(format: "%.0f", $0) } ?? "--")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .wearBarNumeric(value: selectedDayKey)
                 Text("ms")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -407,6 +419,7 @@ struct DashboardOverviewTab: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
+                .wearBarChartReveal(direction: .leadingToTrailing, delay: 0.18, trigger: selectedDayKey)
             } else {
                 emptyHint("暂无 HRV 数据")
             }
@@ -424,6 +437,7 @@ struct DashboardOverviewTab: View {
                 Text(primary?.displayValue.map { String(format: "%.0f", $0) } ?? "--")
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .wearBarNumeric(value: selectedDayKey)
                 Text("当前负荷")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -463,6 +477,7 @@ struct DashboardOverviewTab: View {
                     }
                 }
                 .frame(maxHeight: .infinity)
+                .wearBarChartReveal(direction: .leadingToTrailing, delay: 0.22, trigger: selectedDayKey)
             } else {
                 emptyHint("暂无训练负荷数据")
             }
@@ -649,6 +664,7 @@ private struct DashboardActivityRow: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.tertiary)
+                    .offset(x: isHovered ? 2 : 0)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -659,6 +675,10 @@ private struct DashboardActivityRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            withAnimation(WearBarMotion.snappy) {
+                isHovered = hovering
+            }
+        }
     }
 }

@@ -46,8 +46,10 @@ struct CalendarTab: View {
                         .controlSize(.small)
 
                         Button("今天") {
-                            displayedMonth = Date()
-                            selectedDayKey = HealthFormat.dayKey(Date())
+                            withAnimation(WearBarMotion.snappy) {
+                                displayedMonth = Date()
+                                selectedDayKey = HealthFormat.dayKey(Date())
+                            }
                         }
                         .wearBarGlassButton()
                         .controlSize(.small)
@@ -106,7 +108,9 @@ struct CalendarTab: View {
 
     private func shiftMonth(_ delta: Int) {
         if let next = Calendar.current.date(byAdding: .month, value: delta, to: displayedMonth) {
-            displayedMonth = next
+            withAnimation(WearBarMotion.snappy) {
+                displayedMonth = next
+            }
         }
     }
 
@@ -139,8 +143,11 @@ struct CalendarTab: View {
         let rhr = store.snapshot?.restingHR?.metric(forDay: key)
         let distKm = acts.compactMap(\.distance).reduce(0, +) / 1000.0
 
+        let cellShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return Button {
-            selectedDayKey = key
+            withAnimation(WearBarMotion.snappy) {
+                selectedDayKey = key
+            }
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -182,8 +189,13 @@ struct CalendarTab: View {
                 tint: isSelected ? Color.accentColor.opacity(0.20) : nil,
                 interactive: false
             )
+            .overlay(
+                cellShape.stroke(Color.accentColor.opacity(isSelected ? 0.55 : 0), lineWidth: 1.2)
+                    .allowsHitTesting(false)
+            )
         }
         .buttonStyle(.plain)
+        .wearBarHoverLift(scale: 1.02, yOffset: -1)
     }
 
     private var dayInspector: some View {
@@ -192,6 +204,7 @@ struct CalendarTab: View {
                 HStack(alignment: .center) {
                     Text(selectedDayKey)
                         .font(.title2.weight(.bold).monospacedDigit())
+                        .contentTransition(.numericText())
                     Spacer()
                     Button("在仪表盘查看此日") {
                         store.selectedOverviewDate = HealthFormat.parseDayKey(selectedDayKey) ?? Date()
@@ -280,6 +293,7 @@ struct CalendarTab: View {
                 }
             }
             .padding(18)
+            .animation(WearBarMotion.snappy, value: selectedDayKey)
         }
     }
 
@@ -291,6 +305,7 @@ struct CalendarTab: View {
             Text(value)
                 .font(.system(size: 14, weight: .bold, design: .rounded))
                 .monospacedDigit()
+                .contentTransition(.numericText())
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

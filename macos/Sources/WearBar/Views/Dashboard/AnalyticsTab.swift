@@ -79,19 +79,23 @@ struct AnalyticsTab: View {
             }
 
             if store.analyticsPreset == .custom {
-                DatePicker("起", selection: $customStart, in: ...Date(), displayedComponents: .date)
-                    .labelsHidden()
-                Text("—").foregroundStyle(.secondary)
-                DatePicker("止", selection: $customEnd, in: ...Date(), displayedComponents: .date)
-                    .labelsHidden()
-                Button("查询") {
-                    selectRange(start: customStart, end: customEnd)
+                HStack(spacing: 10) {
+                    DatePicker("起", selection: $customStart, in: ...Date(), displayedComponents: .date)
+                        .labelsHidden()
+                    Text("—").foregroundStyle(.secondary)
+                    DatePicker("止", selection: $customEnd, in: ...Date(), displayedComponents: .date)
+                        .labelsHidden()
+                    Button("查询") {
+                        selectRange(start: customStart, end: customEnd)
+                    }
+                    .disabled(customStart > customEnd)
+                    .wearBarGlassButton(prominent: true)
+                    .controlSize(.small)
                 }
-                .disabled(customStart > customEnd)
-                .wearBarGlassButton(prominent: true)
-                .controlSize(.small)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
+        .animation(WearBarMotion.snappy, value: store.analyticsPreset)
     }
 }
 
@@ -115,33 +119,45 @@ struct AnalyticsGrid: View, Equatable {
                 icon: "speedometer",
                 accent: .orange,
                 stats: ds.runningAbility,
-                unit: ""
+                unit: "",
+                delay: 0.06
             )
+            .wearBarStaggeredAppear(index: 0)
             gradientLineCard(
                 title: "训练负荷趋势",
                 icon: "flame.fill",
                 accent: .pink,
                 stats: ds.trainingLoad,
-                unit: ""
+                unit: "",
+                delay: 0.10
             )
+            .wearBarStaggeredAppear(index: 1)
             trainingIndexMultiLineCard(ds)
+                .wearBarStaggeredAppear(index: 2)
             gradientLineCard(
                 title: "静息心率",
                 icon: "heart.fill",
                 accent: .red,
                 stats: ds.restingHR,
-                unit: "bpm"
+                unit: "bpm",
+                delay: 0.18
             )
+            .wearBarStaggeredAppear(index: 3)
             hrvBaselineCard(ds.hrv)
+                .wearBarStaggeredAppear(index: 4)
             sleepTrendCard(ds.sleepRecords)
+                .wearBarStaggeredAppear(index: 5)
             paceZonesCard(ds)
+                .wearBarStaggeredAppear(index: 6)
             gradientLineCard(
                 title: "体重趋势",
                 icon: "scalemass.fill",
                 accent: .mint,
                 stats: ds.bodyWeight,
-                unit: "kg"
+                unit: "kg",
+                delay: 0.34
             )
+            .wearBarStaggeredAppear(index: 7)
         }
     }
 
@@ -190,12 +206,17 @@ struct AnalyticsGrid: View, Equatable {
         ds.startDate...ds.endDate
     }
 
+    private func chartTrigger(count: Int) -> String {
+        "\(ds.startDate.timeIntervalSince1970)-\(ds.endDate.timeIntervalSince1970)-\(count)"
+    }
+
     private func gradientLineCard(
         title: String,
         icon: String,
         accent: Color,
         stats: HealthMetricStats?,
-        unit: String
+        unit: String,
+        delay: Double
     ) -> some View {
         let rows = points(stats)
         let trailing = stats?.overallAvg.map {
@@ -212,6 +233,7 @@ struct AnalyticsGrid: View, Equatable {
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
                 .trendAxes(domain)
+                .wearBarChartReveal(direction: .leadingToTrailing, delay: delay, trigger: chartTrigger(count: rows.count))
             } else {
                 emptyBox
             }
@@ -242,6 +264,11 @@ struct AnalyticsGrid: View, Equatable {
                     trend(fatigue, color: .purple)
                 }
                 .trendAxes(domain)
+                .wearBarChartReveal(
+                    direction: .leadingToTrailing,
+                    delay: 0.14,
+                    trigger: chartTrigger(count: training.count + fitness.count + fatigue.count)
+                )
                 HStack(spacing: 12) {
                     Label("训练指数", systemImage: "circle.fill").foregroundStyle(.blue)
                     Label("体能指数", systemImage: "circle.fill").foregroundStyle(.cyan)
@@ -276,6 +303,11 @@ struct AnalyticsGrid: View, Equatable {
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
                 .trendAxes(domain)
+                .wearBarChartReveal(
+                    direction: .leadingToTrailing,
+                    delay: 0.22,
+                    trigger: chartTrigger(count: rows.count + band.count)
+                )
             } else {
                 emptyBox
             }
@@ -302,6 +334,11 @@ struct AnalyticsGrid: View, Equatable {
                 }
                 .chartYScale(domain: 0...100)
                 .trendAxes(domain)
+                .wearBarChartReveal(
+                    direction: .bottomToTop,
+                    delay: 0.26,
+                    trigger: chartTrigger(count: scores.count)
+                )
             } else {
                 emptyBox
             }
@@ -322,14 +359,10 @@ struct AnalyticsGrid: View, Equatable {
                             Text(z.label)
                                 .font(.caption.weight(.medium))
                                 .frame(width: 72, alignment: .leading)
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule().fill(Color.primary.opacity(0.08))
-                                    Capsule()
-                                        .fill(colors[idx % colors.count].gradient)
-                                        .frame(width: max(4, geo.size.width * z.ratio))
-                                }
-                            }
+                            AnimatedPaceBar(
+                                ratio: z.ratio,
+                                color: colors[idx % colors.count]
+                            )
                             .frame(height: 9)
                             Text(String(format: "%.1f%%", z.ratio * 100))
                                 .font(.caption2.monospacedDigit())
@@ -386,5 +419,45 @@ private extension View {
                 }
             }
             .frame(maxHeight: .infinity)
+    }
+}
+
+private struct AnimatedPaceBar: View {
+    let ratio: Double
+    let color: Color
+    var minWidth: CGFloat = 4
+    var showTrack: Bool = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animatedRatio: Double = 0
+
+    var body: some View {
+        let clamped = max(0, min(1, ratio))
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                if showTrack {
+                    Capsule().fill(Color.primary.opacity(0.08))
+                }
+                Capsule()
+                    .fill(color.gradient)
+                    .frame(width: max(minWidth, geo.size.width * animatedRatio))
+            }
+        }
+        .onAppear {
+            updateRatio(clamped)
+        }
+        .onChange(of: clamped) { _, newValue in
+            updateRatio(newValue)
+        }
+    }
+
+    private func updateRatio(_ target: Double) {
+        if reduceMotion {
+            animatedRatio = target
+        } else {
+            withAnimation(WearBarMotion.gauge) {
+                animatedRatio = target
+            }
+        }
     }
 }

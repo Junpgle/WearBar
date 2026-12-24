@@ -41,18 +41,25 @@ struct DashboardWindowView: View {
                     VStack(spacing: 0) {
                         if store.authState != .authenticated {
                             offlineCacheBanner
+                                .transition(.move(edge: .top).combined(with: .opacity))
                         }
-                        switch store.selectedDashboardTab {
-                        case .overview:
-                            DashboardOverviewTab(store: store)
-                        case .analytics:
-                            AnalyticsTab(store: store)
-                        case .activities:
-                            ActivitiesTab(store: store)
-                        case .calendar:
-                            CalendarTab(store: store)
+                        Group {
+                            switch store.selectedDashboardTab {
+                            case .overview:
+                                DashboardOverviewTab(store: store)
+                            case .analytics:
+                                AnalyticsTab(store: store)
+                            case .activities:
+                                ActivitiesTab(store: store)
+                            case .calendar:
+                                CalendarTab(store: store)
+                            }
                         }
+                        .id(store.selectedDashboardTab)
+                        .transition(.opacity.combined(with: .offset(y: 6)))
                     }
+                    .animation(WearBarMotion.smooth, value: store.authState)
+                    .animation(WearBarMotion.snappy, value: store.selectedDashboardTab)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -87,12 +94,15 @@ struct DashboardWindowView: View {
             }
         }
             .blur(radius: needsUnlock ? 16 : 0)
+            .animation(WearBarMotion.smooth, value: needsUnlock)
             .disabled(needsUnlock)
 
             if needsUnlock {
                 touchIDLockOverlay
+                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
+        .animation(WearBarMotion.smooth, value: needsUnlock)
         .frame(minWidth: 980, minHeight: 680)
         .onAppear {
             if config.requireTouchIDOnOpen && !isUnlocked {
@@ -150,9 +160,7 @@ struct DashboardWindowView: View {
         VStack(alignment: .leading, spacing: 4) {
             Divider()
             HStack(spacing: 6) {
-                Circle()
-                    .fill(syncDotColor)
-                    .frame(width: 7, height: 7)
+                PulsingStatusDot(color: syncDotColor, isPulsing: store.syncState == .syncing)
                 Text(syncSummaryText)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -330,17 +338,36 @@ struct MetricRingBadge: View {
     var lineWidth: CGFloat = 5
     var size: CGFloat = 34
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var animatedProgress: Double = 0
+
     var body: some View {
         let clamped = max(0, min(1, progress))
         ZStack {
             Circle()
                 .stroke(color.opacity(0.18), lineWidth: lineWidth)
             Circle()
-                .trim(from: 0, to: clamped)
+                .trim(from: 0, to: animatedProgress)
                 .stroke(color.gradient, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: size, height: size)
+        .onAppear {
+            updateProgress(clamped)
+        }
+        .onChange(of: clamped) { _, newValue in
+            updateProgress(newValue)
+        }
+    }
+
+    private func updateProgress(_ target: Double) {
+        if reduceMotion {
+            animatedProgress = target
+        } else {
+            withAnimation(WearBarMotion.gauge) {
+                animatedProgress = target
+            }
+        }
     }
 }
 
@@ -351,7 +378,10 @@ struct DashCard<Content: View>: View {
     var trailing: String?
     @ViewBuilder let content: () -> Content
 
+    @State private var isHovered = false
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: icon)
@@ -376,5 +406,11 @@ struct DashCard<Content: View>: View {
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .wearBarGlassCard(cornerRadius: 24)
+        .overlay(
+            shape.stroke(accent.opacity(isHovered ? 0.28 : 0), lineWidth: 1)
+                .allowsHitTesting(false)
+        )
+        .animation(WearBarMotion.snappy, value: isHovered)
+        .onHover { isHovered = $0 }
     }
 }
