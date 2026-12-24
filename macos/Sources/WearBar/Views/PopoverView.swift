@@ -140,7 +140,7 @@ struct PopoverView: View {
                 .padding(.vertical, 1)
                 .background(.orange.opacity(0.14), in: Capsule())
         case .notConfigured:
-            Text("仅本地")
+            Text("CDT 未连接")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
@@ -155,28 +155,16 @@ struct PopoverView: View {
 
     private var authBanner: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(
-                store.authState == .expired401 ? "凭证已过期 (401)" : "尚未授权华为运动健康",
-                systemImage: "key.fill"
-            )
+            Label(store.authState.title, systemImage: "key.fill")
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(.orange)
-            Text("可一键导入本机 HuaweiTrainingCampMCP 钥匙串凭证，或打开内置浏览器重新登录。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                Button("打开网页授权") {
-                    openWindowAndActivate(id: "auth")
-                }
-                .wearBarGlassButton(prominent: true)
-                .buttonBorderShape(.capsule)
-
-                Button("导入已有凭证") {
-                    _ = store.importLegacyCredentials()
-                }
-                .wearBarGlassButton()
-                .buttonBorderShape(.capsule)
+            if let detail = store.authState.detail {
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
+            HuaweiSessionActions(store: store)
+                .buttonBorderShape(.capsule)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

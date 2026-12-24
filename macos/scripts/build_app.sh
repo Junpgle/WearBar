@@ -88,17 +88,28 @@ echo "Built app bundle at: $APP_DIR"
 
 # Sign with a stable identity so macOS Keychain remembers "始终允许" across rebuilds.
 SIGN_ID="${CODESIGN_IDENTITY:-}"
-if [[ -z "$SIGN_ID" ]]; then
+if [[ "${GITHUB_ACTIONS:-}" == "true" && -f "${RUNNER_TEMP:-}/wearbar-build.keychain-db" ]]; then
+    # release.yml imported a certificate. An omitted name must not silently
+    # turn a Developer ID Application build into an ad-hoc build.
+    if [[ -z "$SIGN_ID" ]]; then
+        SIGN_ID="$(security find-identity -v -p codesigning "$RUNNER_TEMP/wearbar-build.keychain-db" \
+            | awk '/^[[:space:]]*[0-9]+\)/ { n++; hash=$2 } END { if (n == 1) print hash }')"
+    fi
+    if [[ -z "$SIGN_ID" || "$SIGN_ID" == "-" ]]; then
+        echo "Expected one valid release signing identity. Check the P12 or set MACOS_CODESIGN_IDENTITY." >&2
+        exit 1
+    fi
+elif [[ -z "$SIGN_ID" ]]; then
     SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null \
         | awk -F '"' '/Apple Development:/ {print $2; exit}' || true)"
 fi
 
-if [[ -n "$SIGN_ID" ]]; then
+if [[ -n "$SIGN_ID" && "$SIGN_ID" != "-" ]]; then
     codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
     echo "Signed WearBar.app with identity: $SIGN_ID"
 else
     codesign --force --deep --sign - "$APP_DIR"
-    echo "Ad-hoc signed WearBar.app (no signing identity found)."
+    echo "Ad-hoc signed WearBar.app. macOS may request Keychain access again after an update."
 fi
 
 codesign --verify --verbose=2 "$APP_DIR"

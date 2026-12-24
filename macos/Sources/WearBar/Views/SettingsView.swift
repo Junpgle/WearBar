@@ -186,6 +186,10 @@ struct SettingsView: View {
             Section("当前状态") {
                 LabeledContent("华为会话凭证") {
                     switch store.authState {
+                    case .restoring:
+                        Text(store.authState.title)
+                    case .keychainUnavailable:
+                        Button("重试读取钥匙串") { store.retryHuaweiSession() }
                     case .authenticated:
                         Label("已配置", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
@@ -195,7 +199,13 @@ struct SettingsView: View {
                     case .missingCredentials:
                         Label("未配置", systemImage: "xmark.circle")
                             .foregroundStyle(.secondary)
+                        Button("重试读取钥匙串") { store.retryHuaweiSession() }
                     }
+                }
+                if case .keychainUnavailable(let reason) = store.authState {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
                 }
                 Text("华为凭证仅保存在本机 macOS 钥匙串（WearBar.HTC），绝不会上传到云端或写入日志。")
                     .font(.caption)
@@ -219,10 +229,15 @@ struct SettingsView: View {
                     }
 
                     Button("清除凭证", role: .destructive) {
-                        store.clearCredentials()
-                        authMessage = "已清除本地华为凭证"
+                        do {
+                            try store.clearCredentials()
+                            authMessage = "已清除本地华为凭证"
+                        } catch {
+                            authMessage = "清除失败：\(error.localizedDescription)"
+                        }
                     }
                 }
+                .disabled(store.authState == .restoring)
                 if let authMessage {
                     Text(authMessage)
                         .font(.caption)
@@ -280,7 +295,7 @@ struct SettingsView: View {
             Section("安全") {
                 Toggle("打开健康面板时使用触控 ID（指纹）验证", isOn: $config.requireTouchIDOnOpen)
                     .disabled(!BiometricAuth.canUseBiometrics)
-                Text("应用已使用本地 Apple Development 证书签名。首次弹出钥匙串授权时点击一次“始终允许”，之后重启或重新编译都不会再反复询问密码。")
+                Text("更新后，macOS 可能再次询问钥匙串访问权限。确认应用来源后允许读取，即可使用仍然有效的华为会话。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

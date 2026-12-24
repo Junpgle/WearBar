@@ -72,6 +72,8 @@ open dist/WearBar.app
 应用已内置固定服务器地址 `https://api-cdt.junpgle.dev`，无需手动填写服务地址或 Token：
 
 1. 打开 `设置 → 华为授权`，通过内置浏览器完成授权（或导入本机 `HuaweiTrainingCampMCP` 凭证）。
+   - 更新后 WearBar 会从本机钥匙串恢复华为会话。若 macOS 询问是否允许读取 `WearBar.HTC`，请确认应用来源后允许。取消或暂时无法读取时，点「重试读取钥匙串」即可重试，无需先清除凭证。主动清除后不会再自动导入旧凭证。
+   - 「未连接 CDT 云同步」只表示未连接 CDT。华为授权状态可在「设置 → 华为授权」查看。
    - 可选：在授权窗口点击「记住账号」或在 `设置 → 华为授权` 中保存华为账号密码至本机钥匙串（`WearBar.HuaweiLogin`），开启「无人值守自动填充并登录」后，授权窗口会自动填充并提交登录；当凭证返回 HTTP 401 时会在后台尝试静默续期（若检测到验证码 / 二次验证会立即停止并提示手动登录，带 10 分钟冷却保护）。
    - 可选：在 `设置 → 菜单栏 → 启动` 中开启「开机自动启动」（基于 macOS `SMAppService.mainApp`）。
 2. 打开 `设置 → CDT 云同步`，输入 CDT 账号邮箱与密码，点击「登录并获取凭证」并完成人机验证。
@@ -120,7 +122,8 @@ WearBar 直接复用 CDT-server 的账号体系、OAuth 2.1 与 `/mcp` 端点：
   - `WearBar-<version>-arm64.dmg`（内含 `Applications` 快捷方式）
   - `WearBar-<version>-arm64.zip`
   - `SHA256SUMS.txt`
-  - 默认若未配置签名证书 Secrets（`MACOS_CERT_P12_BASE64` / `MACOS_CERT_PASSWORD` / `MACOS_CODESIGN_IDENTITY`），会自动回退为 ad-hoc 签名；首次打开若系统提示无法验证开发者，可执行：
+  - 为使 macOS 在更新后识别同一应用，正式发布请持续使用同一团队的 Developer ID Application 签名。配置 `MACOS_CERT_P12_BASE64` 和 `MACOS_CERT_PASSWORD` 后，打包脚本会使用发布钥匙串中唯一有效的签名身份。存在多个身份时请指定 `MACOS_CODESIGN_IDENTITY`。
+  - 未配置发布证书时使用临时签名（ad-hoc），每次升级都可能再次请求钥匙串访问权限。首次打开若系统提示无法验证开发者，可执行：
     ```bash
     xattr -cr /Applications/WearBar.app
     ```

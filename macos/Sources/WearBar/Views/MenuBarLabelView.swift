@@ -16,7 +16,9 @@ struct MenuBarLabelView: View {
 
     private var iconName: String {
         switch store.authState {
-        case .missingCredentials, .expired401:
+        case .restoring:
+            return "clock.arrow.circlepath"
+        case .missingCredentials, .expired401, .keychainUnavailable:
             return "exclamationmark.triangle"
         case .authenticated:
             return "heart.text.square"

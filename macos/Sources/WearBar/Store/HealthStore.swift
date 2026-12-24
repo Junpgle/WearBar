@@ -2,9 +2,30 @@ import Foundation
 import SwiftUI
 
 public enum AuthState: Equatable {
+    case restoring
+    case keychainUnavailable(String)
     case missingCredentials
     case authenticated
     case expired401
+
+    var title: String {
+        switch self {
+        case .restoring: return "正在恢复华为会话…"
+        case .keychainUnavailable: return "未能读取华为会话"
+        case .missingCredentials: return "尚未授权华为运动健康"
+        case .authenticated: return "已连接华为运动健康"
+        case .expired401: return "华为会话已过期 (HTTP 401)"
+        }
+    }
+
+    var detail: String? {
+        switch self {
+        case .keychainUnavailable(let message): return message
+        case .missingCredentials: return "请打开网页授权，或从本机 HuaweiTrainingCampMCP 导入已有凭证。"
+        case .expired401: return "请在华为网页中完成登录或验证。"
+        case .restoring, .authenticated: return nil
+        }
+    }
 }
 
 public enum SyncState: Equatable {
@@ -48,7 +69,7 @@ public final class HealthStore: ObservableObject {
     @Published public private(set) var isLoading = false
     @Published public private(set) var isLoadingAnalytics = false
     @Published public private(set) var isAutoReloggingIn = false
-    @Published public private(set) var authState: AuthState = .missingCredentials
+    @Published public private(set) var authState: AuthState = .restoring
     @Published public private(set) var syncState: SyncState = .idle
     @Published public private(set) var lastSyncSummary: String?
     @Published public private(set) var lastError: String?
@@ -70,6 +91,7 @@ public final class HealthStore: ObservableObject {
     private var timer: Timer?
     private var lastAutoReloginAttempt: Date?
     private var backgroundAuthRunner: BackgroundHTCAuthRunner?
+    private var retryWhenActive = false
 
     public init(config: AppConfig, historyStore: LocalHistoryStore = LocalHistoryStore()) {
         let (start, end) = HTCClient.dateRange(days: 28)
@@ -81,18 +103,13 @@ public final class HealthStore: ObservableObject {
         self.analyticsDataset = snapshot?.analytics(in: analyticsRange)
         self.activityDetails = archive.activityDetails
         self.fetchedMonths = archive.fetchedMonths
-        self.cloudToken = KeychainStore.loadCloudToken()
-        updateSyncConfigState()
-        loadInitialCredentials()
         scheduleTimer()
     }
 
     public func start() {
-        Task {
-            if authState == .authenticated {
-                await refreshAll(andSync: config.autoSyncEnabled)
-            }
-        }
+        cloudToken = KeychainStore.loadCloudToken()
+        updateSyncConfigState()
+        Task { await restoreHuaweiSession(retryOnActivation: true) }
     }
 
     public var hasCloudToken: Bool { !cloudToken.isEmpty }
@@ -121,6 +138,12 @@ public final class HealthStore: ObservableObject {
 
     public func saveCredentials(_ creds: HTCAuthCredentials) throws {
         try KeychainStore.saveHTCCredentials(creds)
+        useCredentials(creds)
+    }
+
+    private func useCredentials(_ creds: HTCAuthCredentials) {
+        retryWhenActive = false
+        config.huaweiSessionCleared = false
         resetAnalyticsRequests()
         self.credentials = creds
         self.savedPageURL = creds.pageURL
@@ -130,10 +153,8 @@ public final class HealthStore: ObservableObject {
 
     @discardableResult
     public func importLegacyCredentials() -> Bool {
-        guard let legacy = KeychainStore.importFromHuaweiTrainingCampMCP() else {
-            return false
-        }
         do {
+            guard let legacy = try KeychainStore.importFromHuaweiTrainingCampMCP() else { return false }
             try saveCredentials(legacy)
             Task { await refreshAll(andSync: config.autoSyncEnabled) }
             return true
@@ -143,8 +164,11 @@ public final class HealthStore: ObservableObject {
         }
     }
 
-    public func clearCredentials() {
-        KeychainStore.deleteHTCCredentials()
+    public func clearCredentials() throws {
+        try KeychainStore.deleteHTCCredentials()
+        retryWhenActive = false
+        config.huaweiSessionCleared = true
+        self.savedPageURL = nil
         self.credentials = nil
         self.snapshot = nil
         resetAnalyticsRequests()
@@ -169,21 +193,54 @@ public final class HealthStore: ObservableObject {
         }
     }
 
-    private func loadInitialCredentials() {
-        if let saved = KeychainStore.loadHTCCredentials() {
-            self.credentials = saved
-            self.savedPageURL = saved.pageURL
-            self.authState = .authenticated
-            return
+    func retryHuaweiSession() {
+        switch authState {
+        case .keychainUnavailable, .missingCredentials: break
+        default: return
         }
-        if let legacy = KeychainStore.importFromHuaweiTrainingCampMCP() {
-            self.credentials = legacy
-            self.savedPageURL = legacy.pageURL
-            self.authState = .authenticated
-            try? KeychainStore.saveHTCCredentials(legacy)
-            return
+        retryWhenActive = false
+        authState = .restoring
+        Task { await restoreHuaweiSession() }
+    }
+
+    func applicationBecameActive() {
+        // Retry a locked or unavailable Keychain once. Never re-prompt after a denial.
+        if retryWhenActive { retryHuaweiSession() }
+    }
+
+    private func restoreHuaweiSession(retryOnActivation: Bool = false) async {
+        guard authState == .restoring else { return }
+        let allowImport = !config.huaweiSessionCleared
+        do {
+            // Security can wait for a user response. Keep local history usable meanwhile.
+            let saved = try await Task.detached(priority: .userInitiated) {
+                try KeychainStore.loadHTCCredentials()
+            }.value
+            guard authState == .restoring else { return }
+            if let saved {
+                useCredentials(saved)
+            } else {
+                guard allowImport else {
+                    authState = .missingCredentials
+                    return
+                }
+                let legacy = try await Task.detached(priority: .userInitiated) {
+                    try KeychainStore.importFromHuaweiTrainingCampMCP()
+                }.value
+                // A manual login may have completed while the Keychain dialog was open.
+                guard authState == .restoring else { return }
+                guard let legacy else {
+                    authState = .missingCredentials
+                    return
+                }
+                try saveCredentials(legacy)
+            }
+            await refreshAll(andSync: config.autoSyncEnabled)
+        } catch {
+            guard authState == .restoring else { return }
+            retryWhenActive = retryOnActivation && (error as? KeychainError)?.isTemporarilyUnavailable == true
+            authState = .keychainUnavailable(error.localizedDescription)
         }
-        self.authState = .missingCredentials
     }
 
     public func clearLocalHistory() {
@@ -230,12 +287,12 @@ public final class HealthStore: ObservableObject {
 
     public func refreshAll(andSync: Bool = true, allowAutoRelogin: Bool = true) async {
         guard let creds = credentials, creds.isValid else {
-            authState = .missingCredentials
             return
         }
         guard !isLoading else { return }
 
         isLoading = true
+        defer { isLoading = false }
         lastError = nil
         var shouldRetryAfterRelogin = false
 
@@ -327,6 +384,7 @@ public final class HealthStore: ObservableObject {
             let faStats = try? await faTask
             let bwStats = try? await bwTask
             let vo2Stats = try? await vo2StatsTask
+            guard credentials == creds else { return }
 
             let body = BodySnapshot(
                 vo2Max: vo2.0,
@@ -378,6 +436,7 @@ public final class HealthStore: ObservableObject {
                 await syncNow()
             }
         } catch HTCError.unauthorized {
+            guard credentials == creds else { return }
             let cooldownElapsed = lastAutoReloginAttempt.map { Date().timeIntervalSince($0) > 600 } ?? true
             if allowAutoRelogin,
                config.autoReloginEnabled,
@@ -397,6 +456,7 @@ public final class HealthStore: ObservableObject {
                 )
                 backgroundAuthRunner = nil
                 isAutoReloggingIn = false
+                guard credentials == creds else { return }
                 if let freshCreds, (try? saveCredentials(freshCreds)) != nil {
                     shouldRetryAfterRelogin = true
                 } else {
@@ -411,8 +471,8 @@ public final class HealthStore: ObservableObject {
             self.lastError = error.localizedDescription
         }
 
-        isLoading = false
         if shouldRetryAfterRelogin {
+            isLoading = false
             await refreshAll(andSync: andSync, allowAutoRelogin: false)
         }
     }
@@ -650,7 +710,7 @@ public final class HealthStore: ObservableObject {
                 loadedAnySource = true
                 gotHuaweiData = !sleep.isEmpty || !combinedDaily.isEmpty || !acts.isEmpty
             } catch HTCError.unauthorized {
-                authState = .expired401
+                if credentials == creds { authState = .expired401 }
             } catch {
                 // Fall back to cloud history below if configured
             }
@@ -703,6 +763,7 @@ public final class HealthStore: ObservableObject {
             historyStore.enqueueSave(archive)
             return detail
         } catch HTCError.unauthorized {
+            guard credentials == creds else { return nil }
             authState = .expired401
             lastError = HTCError.unauthorized.errorDescription
             return nil
