@@ -396,51 +396,73 @@ private enum HTCAuthWebHelpers {
     (function() {
       if (window.__wearbarHooked) return;
       window.__wearbarHooked = true;
-      const TARGET_HOST = "hihealthbase-drcn.things.dbankcloud.cn";
-      const TARGET_PATH = "/healthrunninggroup/v1/activityRecord:query";
       const ALLOWED = new Set(["authorization", "x-client-id", "x-version"]);
 
-      function isTarget(rawUrl) {
+      function isAllowedApiHost(hostname) {
+        const h = String(hostname || "").toLowerCase();
+        return h === "dbankcloud.cn" ||
+          h.endsWith(".dbankcloud.cn") ||
+          h === "huawei.com" ||
+          h.endsWith(".huawei.com");
+      }
+
+      function parseTargetUrl(rawUrl) {
         try {
           const u = new URL(rawUrl, location.href);
-          return u.protocol === "https:" && u.hostname === TARGET_HOST && u.pathname === TARGET_PATH;
-        } catch (e) {
-          return false;
-        }
-      }
-
-      function normalizeHeaders(input) {
-        const out = {};
-        if (!input) return out;
-        try {
-          if (typeof Headers !== "undefined" && input instanceof Headers) {
-            input.forEach((v, k) => {
-              const lk = String(k).toLowerCase();
-              if (ALLOWED.has(lk) && v) out[lk] = String(v);
-            });
-          } else if (Array.isArray(input)) {
-            for (const pair of input) {
-              if (pair && pair.length >= 2) {
-                const lk = String(pair[0]).toLowerCase();
-                if (ALLOWED.has(lk) && pair[1]) out[lk] = String(pair[1]);
-              }
-            }
-          } else if (typeof input === "object") {
-            for (const [k, v] of Object.entries(input)) {
-              const lk = String(k).toLowerCase();
-              if (ALLOWED.has(lk) && v) out[lk] = String(v);
-            }
+          if (u.protocol === "https:" && isAllowedApiHost(u.hostname)) {
+            return u;
           }
         } catch (e) {}
-        return out;
+        return null;
       }
 
-      function reportIfComplete(hdrs) {
+      function isHealthApiLike(u) {
+        if (!u) return false;
+        const h = String(u.hostname || "").toLowerCase();
+        const p = String(u.pathname || "").toLowerCase();
+        return h.endsWith(".dbankcloud.cn") ||
+          p.includes("healthrunninggroup") ||
+          p.includes("activityrecord") ||
+          p.includes("healthrecords");
+      }
+
+      function collectHeaders(input, out, namesSet) {
+        if (!input) return;
+        const record = (k, v) => {
+          const lk = String(k).toLowerCase();
+          if (namesSet) namesSet.add(lk);
+          if (ALLOWED.has(lk) && v) out[lk] = String(v);
+        };
+        try {
+          if (typeof Headers !== "undefined" && input instanceof Headers) {
+            input.forEach((v, k) => record(k, v));
+          } else if (Array.isArray(input)) {
+            for (const pair of input) {
+              if (pair && pair.length >= 2) record(pair[0], pair[1]);
+            }
+          } else if (typeof input === "object") {
+            for (const [k, v] of Object.entries(input)) record(k, v);
+          }
+        } catch (e) {}
+      }
+
+      function reportIfComplete(hdrs, targetUrl, headerNames) {
         if (hdrs["authorization"] && hdrs["x-client-id"]) {
           try {
             window.webkit.messageHandlers.wearbarAuthCapture.postMessage({
+              type: "credentials",
               headers: hdrs,
               pageURL: location.origin + location.pathname
+            });
+          } catch (e) {}
+        } else if (isHealthApiLike(targetUrl) && !window.__wearbarDiagSent) {
+          window.__wearbarDiagSent = true;
+          try {
+            window.webkit.messageHandlers.wearbarAuthCapture.postMessage({
+              type: "diagnostic",
+              host: targetUrl.hostname,
+              path: targetUrl.pathname,
+              headerNames: headerNames || []
             });
           } catch (e) {}
         }
@@ -449,15 +471,21 @@ private enum HTCAuthWebHelpers {
       const origFetch = window.fetch;
       if (origFetch) {
         window.fetch = async function(resource, init) {
-          const rawUrl = typeof resource === "string" ? resource : (resource && resource.url) || "";
-          let captured = {};
-          if (isTarget(rawUrl)) {
-            if (resource && resource.headers) Object.assign(captured, normalizeHeaders(resource.headers));
-            if (init && init.headers) Object.assign(captured, normalizeHeaders(init.headers));
-          }
+          const rawUrl = typeof resource === "string"
+            ? resource
+            : (typeof URL !== "undefined" && resource instanceof URL)
+              ? resource.href
+              : (resource && typeof resource.url === "string" ? resource.url : "");
+          const captured = {};
+          const headerNames = new Set();
+          if (resource && resource.headers) collectHeaders(resource.headers, captured, headerNames);
+          if (init && init.headers) collectHeaders(init.headers, captured, headerNames);
           const resp = await origFetch.apply(this, arguments);
-          if (resp && resp.status === 200 && isTarget(resp.url || rawUrl)) {
-            reportIfComplete(captured);
+          if (resp && resp.status >= 200 && resp.status < 300) {
+            const targetUrl = parseTargetUrl(resp.url || rawUrl);
+            if (targetUrl) {
+              reportIfComplete(captured, targetUrl, Array.from(headerNames));
+            }
           }
           return resp;
         };
@@ -468,14 +496,18 @@ private enum HTCAuthWebHelpers {
       const origSend = XMLHttpRequest.prototype.send;
 
       XMLHttpRequest.prototype.open = function(method, url) {
-        this.__wbUrl = url;
+        this.__wbUrl = String(url || "");
         this.__wbHeaders = {};
+        this.__wbHeaderNames = [];
         return origOpen.apply(this, arguments);
       };
 
       XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
         if (this.__wbHeaders && name) {
           const lk = String(name).toLowerCase();
+          if (this.__wbHeaderNames && !this.__wbHeaderNames.includes(lk)) {
+            this.__wbHeaderNames.push(lk);
+          }
           if (ALLOWED.has(lk) && value) this.__wbHeaders[lk] = String(value);
         }
         return origSetHeader.apply(this, arguments);
@@ -483,13 +515,14 @@ private enum HTCAuthWebHelpers {
 
       XMLHttpRequest.prototype.send = function() {
         const xhr = this;
-        if (isTarget(xhr.__wbUrl || "")) {
-          xhr.addEventListener("load", function() {
-            if (xhr.status === 200) {
-              reportIfComplete(xhr.__wbHeaders || {});
+        xhr.addEventListener("load", function() {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            const targetUrl = parseTargetUrl(xhr.responseURL || xhr.__wbUrl || "");
+            if (targetUrl) {
+              reportIfComplete(xhr.__wbHeaders || {}, targetUrl, xhr.__wbHeaderNames || []);
             }
-          });
-        }
+          }
+        });
         return origSend.apply(this, arguments);
       };
     })();
@@ -527,10 +560,12 @@ struct HTCAuthWebViewRepresentable: NSViewRepresentable {
         config.userContentController = controller
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isInspectable = true
         webView.navigationDelegate = context.coordinator
         context.coordinator.lastReloadTrigger = reloadTrigger
         context.coordinator.lastFillTrigger = fillTrigger
         if let initialURL {
+            context.coordinator.didLoadInitialURL = true
             webView.load(URLRequest(url: initialURL))
         }
         return webView
@@ -540,9 +575,14 @@ struct HTCAuthWebViewRepresentable: NSViewRepresentable {
         context.coordinator.autoSubmit = autoSubmit
         context.coordinator.onCredentialsCaptured = onCredentialsCaptured
         context.coordinator.onStatusMessage = onStatusMessage
+        if !context.coordinator.didLoadInitialURL, webView.url == nil, let initialURL {
+            context.coordinator.didLoadInitialURL = true
+            webView.load(URLRequest(url: initialURL))
+        }
         if context.coordinator.lastReloadTrigger != reloadTrigger {
             context.coordinator.lastReloadTrigger = reloadTrigger
             if let initialURL {
+                context.coordinator.didLoadInitialURL = true
                 webView.load(URLRequest(url: initialURL))
             } else {
                 webView.reload()
@@ -568,6 +608,7 @@ struct HTCAuthWebViewRepresentable: NSViewRepresentable {
         var onStatusMessage: (String) -> Void
         var lastReloadTrigger: UUID?
         var lastFillTrigger: UUID?
+        var didLoadInitialURL = false
         private var didCapture = false
 
         init(
@@ -581,8 +622,13 @@ struct HTCAuthWebViewRepresentable: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard HTCAuthWebHelpers.isHuaweiHost(webView.url),
-                  let creds = KeychainStore.loadHuaweiLogin() else {
+            guard HTCAuthWebHelpers.isHuaweiHost(webView.url) else {
+                return
+            }
+            guard let creds = KeychainStore.loadHuaweiLogin() else {
+                if !didCapture, webView.url?.host?.lowercased() == "health.cloud.huawei.com" {
+                    onStatusMessage("已进入华为运动健康页面，正在监听接口凭证…（如未自动完成，请点击刷新按钮）")
+                }
                 return
             }
             fillCredentials(in: webView, credentials: creds, manual: false)
@@ -606,7 +652,7 @@ struct HTCAuthWebViewRepresentable: NSViewRepresentable {
                 arguments: args,
                 in: nil,
                 in: .page,
-                completionHandler: { [weak self] (result: Result<Any, any Error>) in
+                completionHandler: { [weak self, weak webView] (result: Result<Any, any Error>) in
                     DispatchQueue.main.async {
                         guard let self else { return }
                         switch result {
@@ -618,8 +664,13 @@ struct HTCAuthWebViewRepresentable: NSViewRepresentable {
                                 self.onStatusMessage("检测到额外验证，请手动完成登录。")
                             } else if status == "filled" {
                                 self.onStatusMessage("已从本机钥匙串填充华为账号，请点击登录。")
-                            } else if manual && status == "not_found" {
-                                self.onStatusMessage("当前页面未检测到账号密码输入框。")
+                            } else if status == "not_found" {
+                                if manual {
+                                    self.onStatusMessage("当前页面未检测到账号密码输入框。")
+                                } else if !self.didCapture,
+                                          webView?.url?.host?.lowercased() == "health.cloud.huawei.com" {
+                                    self.onStatusMessage("已进入华为运动健康页面，正在监听接口凭证…（如未自动完成，请点击刷新按钮）")
+                                }
                             }
                         case .failure:
                             if manual {
@@ -637,6 +688,18 @@ struct HTCAuthWebViewRepresentable: NSViewRepresentable {
         ) {
             guard !didCapture,
                   message.name == HTCAuthWebHelpers.messageHandlerName else {
+                return
+            }
+            if let body = message.body as? [String: Any],
+               body["type"] as? String == "diagnostic" {
+                let host = body["host"] as? String ?? ""
+                let path = body["path"] as? String ?? ""
+                let headerNames = body["headerNames"] as? [String] ?? []
+                let seen = headerNames.isEmpty ? "无" : headerNames.joined(separator: ", ")
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, !self.didCapture else { return }
+                    self.onStatusMessage("检测到健康接口 (\(host)\(path))，但缺少完整凭证头（已见: \(seen)）")
+                }
                 return
             }
             let accepted = HTCAuthWebHelpers.collectCookiesAndBuildCredentials(from: message.body) { [weak self] mapped, pageURL in
