@@ -27,15 +27,16 @@ struct MenuBarLabelView: View {
         guard store.authState == .authenticated else { return nil }
         guard let snap = store.snapshot else { return store.isLoading ? "…" : nil }
 
+        let night = snap.sleepRecord(forDay: HealthFormat.dayKey(Date()))
         switch config.menuBarDisplayMode {
         case .compact:
-            if let score = snap.latestSleep?.sleepScore {
+            if let score = night?.sleepScore {
                 return "\(score)"
             }
             return nil
         case .sleepScore:
-            let score = snap.latestSleep?.sleepScore.map(String.init) ?? "--"
-            let dur = HealthFormat.sleepDuration(snap.latestSleep?.totalSleepMinutes)
+            let score = night?.sleepScore.map(String.init) ?? "--"
+            let dur = HealthFormat.sleepDuration(night?.totalSleepMinutes)
             return "\(score) · \(dur)"
         case .rhrAndHrv:
             let rhr = snap.latestRHR?.avg.map { "\(Int($0.rounded()))" } ?? "--"

@@ -96,9 +96,8 @@ public struct PersistedHealthArchive: Codable, Sendable, Equatable {
         }
 
         for metric in incomingMetrics {
-            var bucket = dailyMetrics[metric.metricType] ?? [:]
-            if let existing = bucket[metric.day] {
-                bucket[metric.day] = DailyMetric(
+            if let existing = dailyMetrics[metric.metricType]?[metric.day] {
+                dailyMetrics[metric.metricType, default: [:]][metric.day] = DailyMetric(
                     metricType: metric.metricType,
                     day: metric.day,
                     fieldName: metric.fieldName ?? existing.fieldName,
@@ -110,9 +109,8 @@ public struct PersistedHealthArchive: Codable, Sendable, Equatable {
                     baselineMax: metric.baselineMax ?? existing.baselineMax
                 )
             } else {
-                bucket[metric.day] = metric
+                dailyMetrics[metric.metricType, default: [:]][metric.day] = metric
             }
-            dailyMetrics[metric.metricType] = bucket
         }
 
         for act in incomingActivities {
@@ -140,26 +138,7 @@ public struct PersistedHealthArchive: Codable, Sendable, Equatable {
             return nil
         }
         let sorted = bucket.values.sorted { $0.day < $1.day }
-        let avgs = sorted.compactMap(\.avg)
-        let mins = sorted.compactMap(\.min)
-        let maxs = sorted.compactMap(\.max)
-        let counts = sorted.compactMap(\.count)
-        let fieldName = sorted.first(where: { $0.fieldName != nil })?.fieldName
-
-        let overallAvg: Double? = avgs.isEmpty ? nil : (avgs.reduce(0, +) / Double(avgs.count))
-        let overallMin: Double? = mins.min() ?? sorted.compactMap(\.displayValue).min()
-        let overallMax: Double? = maxs.max() ?? sorted.compactMap(\.displayValue).max()
-        let overallCount: Int? = counts.isEmpty ? sorted.count : counts.reduce(0, +)
-
-        return HealthMetricStats(
-            metricType: metricType,
-            fieldName: fieldName,
-            overallAvg: overallAvg,
-            overallMin: overallMin,
-            overallMax: overallMax,
-            overallCount: overallCount,
-            daily: sorted
-        )
+        return HealthMetricStats.summarize(metricType: metricType, sorted: sorted)
     }
 
     public func toTodaySnapshot() -> TodaySnapshot? {
@@ -201,6 +180,7 @@ public struct PersistedHealthArchive: Codable, Sendable, Equatable {
 public final class LocalHistoryStore {
     public let fileURL: URL
     private let fileManager: FileManager
+    private let writes = DispatchQueue(label: "WearBar.history", qos: .utility)
 
     public init(fileURL: URL? = nil, fileManager: FileManager = .default) {
         self.fileManager = fileManager
@@ -224,7 +204,16 @@ public final class LocalHistoryStore {
         return (try? decoder.decode(PersistedHealthArchive.self, from: data)) ?? PersistedHealthArchive()
     }
 
+    // Serialize writes so a slow encode cannot overwrite a newer snapshot or a clear.
+    func enqueueSave(_ archive: PersistedHealthArchive) {
+        writes.async { self.write(archive) }
+    }
+
     public func save(_ archive: PersistedHealthArchive) {
+        writes.sync { write(archive) }
+    }
+
+    private func write(_ archive: PersistedHealthArchive) {
         let dir = fileURL.deletingLastPathComponent()
         do {
             try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -238,7 +227,7 @@ public final class LocalHistoryStore {
     }
 
     public func clear() {
-        try? fileManager.removeItem(at: fileURL)
+        writes.sync { try? fileManager.removeItem(at: fileURL) }
     }
 
     public static func makeDecoder() -> JSONDecoder {
@@ -246,15 +235,8 @@ public final class LocalHistoryStore {
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             let str = try container.decode(String.self)
-            let withFrac = ISO8601DateFormatter()
-            withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let d = withFrac.date(from: str) {
-                return d
-            }
-            let plain = ISO8601DateFormatter()
-            plain.formatOptions = [.withInternetDateTime]
-            if let d = plain.date(from: str) {
-                return d
+            if let date = try? Date.ISO8601FormatStyle(includingFractionalSeconds: str.contains(".")).parse(str) {
+                return date
             }
             throw DecodingError.dataCorruptedError(
                 in: container,

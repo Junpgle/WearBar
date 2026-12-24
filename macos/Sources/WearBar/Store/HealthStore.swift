@@ -35,7 +35,15 @@ public enum DashboardTab: String, CaseIterable, Identifiable {
 
 @MainActor
 public final class HealthStore: ObservableObject {
-    @Published public private(set) var snapshot: TodaySnapshot?
+    @Published public private(set) var snapshot: TodaySnapshot? {
+        didSet { analyticsDataset = snapshot?.analytics(in: analyticsRange) }
+    }
+    @Published private(set) var analyticsNotice: String?
+    @Published var analyticsPreset: AnalyticsPreset = .fourWeeks
+    private(set) var analyticsRange: AnalyticsRange
+    private var analyticsGeneration = 0
+    private var pendingAnalyticsChanges = false
+    private var refreshedQueries: [AnalyticsQuery: Date] = [:]
     @Published public private(set) var analyticsDataset: AnalyticsDataset?
     @Published public private(set) var isLoading = false
     @Published public private(set) var isLoadingAnalytics = false
@@ -64,10 +72,13 @@ public final class HealthStore: ObservableObject {
     private var backgroundAuthRunner: BackgroundHTCAuthRunner?
 
     public init(config: AppConfig, historyStore: LocalHistoryStore = LocalHistoryStore()) {
+        let (start, end) = HTCClient.dateRange(days: 28)
+        self.analyticsRange = AnalyticsRange(start: start, end: end)
         self.config = config
         self.historyStore = historyStore
         self.archive = historyStore.load()
         self.snapshot = archive.toTodaySnapshot()
+        self.analyticsDataset = snapshot?.analytics(in: analyticsRange)
         self.activityDetails = archive.activityDetails
         self.fetchedMonths = archive.fetchedMonths
         self.cloudToken = KeychainStore.loadCloudToken()
@@ -110,6 +121,7 @@ public final class HealthStore: ObservableObject {
 
     public func saveCredentials(_ creds: HTCAuthCredentials) throws {
         try KeychainStore.saveHTCCredentials(creds)
+        resetAnalyticsRequests()
         self.credentials = creds
         self.savedPageURL = creds.pageURL
         self.authState = .authenticated
@@ -135,7 +147,7 @@ public final class HealthStore: ObservableObject {
         KeychainStore.deleteHTCCredentials()
         self.credentials = nil
         self.snapshot = nil
-        self.analyticsDataset = nil
+        resetAnalyticsRequests()
         self.activityDetails = [:]
         self.selectedActivityForDetail = nil
         self.authState = .missingCredentials
@@ -175,6 +187,7 @@ public final class HealthStore: ObservableObject {
     }
 
     public func clearLocalHistory() {
+        resetAnalyticsRequests()
         historyStore.clear()
         archive = PersistedHealthArchive()
         snapshot = nil
@@ -332,6 +345,20 @@ public final class HealthStore: ObservableObject {
             }
             combinedDaily.append(contentsOf: Self.synthesizeBodyDailyMetrics(body: body, now: now))
 
+            // Reuse successful refresh requests. The activity response has a
+            // separate limit, so it cannot establish full coverage.
+            let recent = AnalyticsRange(start: start28, end: end28)
+            let received = Set([rhr, loadStats, raStats, tiStats, fiStats, faStats, bwStats].compactMap { $0?.metricType })
+            for query in AnalyticsQuery.requests(for: recent) {
+                switch query.kind {
+                case .metric(_, let name, _) where received.contains(name):
+                    refreshedQueries[query] = now
+                case .sleep, .hrv:
+                    refreshedQueries[query] = now
+                default: break
+                }
+            }
+
             archive.merge(
                 sleepRecords: sleep,
                 dailyMetrics: combinedDaily,
@@ -343,26 +370,9 @@ public final class HealthStore: ObservableObject {
             )
             archive.fetchedMonths.insert(PersistedHealthArchive.monthKey(for: now))
             fetchedMonths = archive.fetchedMonths
-            historyStore.save(archive)
+            historyStore.enqueueSave(archive)
             self.snapshot = archive.toTodaySnapshot()
             self.authState = .authenticated
-
-            if self.analyticsDataset == nil {
-                self.analyticsDataset = AnalyticsDataset(
-                    startDate: start28,
-                    endDate: end28,
-                    sleepRecords: sleep,
-                    restingHR: rhr,
-                    hrv: hrv,
-                    trainingLoad: loadStats,
-                    runningAbility: raStats,
-                    trainingIndex: tiStats,
-                    fitnessIndex: fiStats,
-                    fatigueIndex: faStats,
-                    bodyWeight: bwStats,
-                    activities: acts.filter { ($0.startTime ?? .distantPast) >= start28 }
-                )
-            }
 
             if andSync && config.isCloudConfigured && !cloudToken.isEmpty {
                 await syncNow()
@@ -407,120 +417,118 @@ public final class HealthStore: ObservableObject {
         }
     }
 
+    private func resetAnalyticsRequests() {
+        analyticsGeneration += 1
+        refreshedQueries.removeAll()
+        pendingAnalyticsChanges = false
+        analyticsNotice = nil
+        isLoadingAnalytics = false
+    }
+
+    private func flushAnalyticsChanges() {
+        guard pendingAnalyticsChanges else { return }
+        pendingAnalyticsChanges = false
+        snapshot = archive.toTodaySnapshot()
+        historyStore.enqueueSave(archive)
+    }
+
+    func selectAnalyticsRange(_ range: AnalyticsRange) {
+        analyticsGeneration += 1
+        let changedRange = range != analyticsRange
+        analyticsRange = range
+        if pendingAnalyticsChanges {
+            flushAnalyticsChanges()
+        } else if changedRange {
+            analyticsDataset = snapshot?.analytics(in: range)
+        }
+        if isLoadingAnalytics { isLoadingAnalytics = false }
+        if analyticsNotice != nil { analyticsNotice = nil }
+    }
+
     public func fetchAnalyticsRange(startDate: Date, endDate: Date) async {
-        guard let creds = credentials, creds.isValid else {
-            authState = .missingCredentials
+        guard !Task.isCancelled else { return }
+        let range = AnalyticsRange(start: startDate, end: endDate)
+        selectAnalyticsRange(range)
+        let generation = analyticsGeneration
+        guard let creds = credentials, creds.isValid, authState == .authenticated else {
+            analyticsNotice = "离线 · 仅显示本地记录"
             return
         }
+
+        // Only successful requests establish coverage. A metric on a single day
+        // says nothing about missing days, other metrics or failed requests.
+        let cutoff = Date().addingTimeInterval(-15 * 60)
+        refreshedQueries = refreshedQueries.filter { $0.value > cutoff }
+        let queries = AnalyticsQuery.requests(for: range).filter { query in
+            !refreshedQueries.keys.contains { $0.kind == query.kind && $0.range.contains(query.range) }
+        }
+        guard !queries.isEmpty else { return }
         isLoadingAnalytics = true
-        defer { isLoadingAnalytics = false }
-
         let client = HTCClient(credentials: creds)
-        let tzOffset = HTCClient.localTimezoneOffset()
-
-        async let sleepTask = client.querySleepRecords(startDate: startDate, endDate: endDate)
-        async let rhrTask = client.queryRestingHeartRate(startDate: startDate, endDate: endDate, timezoneOffset: tzOffset)
-        async let hrvTask = client.queryHRVStats(startDate: startDate, endDate: endDate, timezoneOffset: tzOffset)
-        async let actTask = client.queryActivityRecords(startDate: startDate, endDate: endDate, limit: 100)
-        async let loadTask = client.querySampleSetStats(
-            dataType: HTCClient.trainingLoadDataType,
-            metricType: "training_load",
-            defaultFieldName: "trainingLoads",
-            startDate: startDate,
-            endDate: endDate,
-            timezoneOffset: tzOffset
-        )
-        async let raTask = client.querySampleSetStats(
-            dataType: HTCClient.runningAbilityDataType,
-            metricType: "running_ability",
-            defaultFieldName: "runningAbility",
-            startDate: startDate,
-            endDate: endDate,
-            timezoneOffset: tzOffset
-        )
-        async let tiTask = client.querySampleSetStats(
-            dataType: HTCClient.trainingIndexDataType,
-            metricType: "training_index",
-            defaultFieldName: "trainingIndex",
-            startDate: startDate,
-            endDate: endDate,
-            timezoneOffset: tzOffset
-        )
-        async let fiTask = client.querySampleSetStats(
-            dataType: HTCClient.fitnessIndexDataType,
-            metricType: "fitness_index",
-            defaultFieldName: "fitnessIndex",
-            startDate: startDate,
-            endDate: endDate,
-            timezoneOffset: tzOffset
-        )
-        async let faTask = client.querySampleSetStats(
-            dataType: HTCClient.fatigueIndexDataType,
-            metricType: "fatigue_index",
-            defaultFieldName: "fatigueIndex",
-            startDate: startDate,
-            endDate: endDate,
-            timezoneOffset: tzOffset
-        )
-        async let bwTask = client.querySampleSetStats(
-            dataType: HTCClient.bodyWeightDataType,
-            metricType: "body_weight",
-            defaultFieldName: "bodyWeight",
-            startDate: startDate,
-            endDate: endDate,
-            timezoneOffset: tzOffset
-        )
-        async let vo2StatsTask = client.querySampleSetStats(
-            dataType: HTCClient.vo2MaxDataType,
-            metricType: "vo2_max",
-            defaultFieldName: "vo2max",
-            startDate: startDate,
-            endDate: endDate,
-            timezoneOffset: tzOffset
-        )
-
-        let sleep = (try? await sleepTask) ?? []
-        let rhr = try? await rhrTask
-        let hrv = try? await hrvTask
-        let loadStats = try? await loadTask
-        let raStats = try? await raTask
-        let tiStats = try? await tiTask
-        let fiStats = try? await fiTask
-        let faStats = try? await faTask
-        let bwStats = try? await bwTask
-        let vo2Stats = try? await vo2StatsTask
-        let acts = (try? await actTask) ?? []
-
-        let dataset = AnalyticsDataset(
-            startDate: startDate,
-            endDate: endDate,
-            sleepRecords: sleep,
-            restingHR: rhr,
-            hrv: hrv,
-            trainingLoad: loadStats,
-            runningAbility: raStats,
-            trainingIndex: tiStats,
-            fitnessIndex: fiStats,
-            fatigueIndex: faStats,
-            bodyWeight: bwStats,
-            activities: acts
-        )
-        self.analyticsDataset = dataset
-
-        var combinedDaily: [DailyMetric] = []
-        for stats in [rhr, hrv, loadStats, raStats, tiStats, fiStats, faStats, bwStats, vo2Stats] {
-            if let daily = stats?.daily {
-                combinedDaily.append(contentsOf: daily)
+        var needsSnapshot = false
+        var failed = false
+        var nextUpdate = ContinuousClock.now
+        await withTaskGroup(of: (AnalyticsQuery, AnalyticsQuery.Response).self) { group in
+            var pending = queries.makeIterator()
+            func enqueue() {
+                if let query = pending.next() {
+                    group.addTask { (query, await query.fetch(using: client)) }
+                }
+            }
+            for _ in 0..<4 { enqueue() }
+            for await (query, response) in group {
+                guard !Task.isCancelled, generation == analyticsGeneration else {
+                    group.cancelAll()
+                    return
+                }
+                switch response {
+                case .unauthorized:
+                    authState = .expired401
+                    failed = true
+                    group.cancelAll()
+                    return
+                case .failed:
+                    failed = true
+                    enqueue()
+                    continue
+                case let .daily(metrics):
+                    if !metrics.isEmpty {
+                        archive.merge(sleepRecords: [], dailyMetrics: metrics, activities: [])
+                        needsSnapshot = true
+                        pendingAnalyticsChanges = true
+                    }
+                case let .sleep(records):
+                    if !records.isEmpty {
+                        archive.merge(sleepRecords: records, dailyMetrics: [], activities: [])
+                        needsSnapshot = true
+                        pendingAnalyticsChanges = true
+                    }
+                case let .activities(records):
+                    if !records.isEmpty {
+                        archive.merge(sleepRecords: [], dailyMetrics: [], activities: records)
+                        needsSnapshot = true
+                        pendingAnalyticsChanges = true
+                    }
+                    if records.count == 100 {
+                        // A full page may be truncated. Do not cache it as complete.
+                        failed = true
+                        enqueue()
+                        continue
+                    }
+                }
+                refreshedQueries[query] = Date()
+                enqueue()
+                if needsSnapshot && ContinuousClock.now >= nextUpdate {
+                    needsSnapshot = false
+                    snapshot = archive.toTodaySnapshot()
+                    nextUpdate = .now + .milliseconds(350)
+                }
             }
         }
-        archive.merge(
-            sleepRecords: sleep,
-            dailyMetrics: combinedDaily,
-            activities: acts,
-            fetchedAt: Date()
-        )
-        historyStore.save(archive)
-        self.snapshot = archive.toTodaySnapshot()
+        guard generation == analyticsGeneration else { return }
+        flushAnalyticsChanges()
+        isLoadingAnalytics = false
+        if failed { analyticsNotice = "更新不完整 · 仅显示已获取的记录" }
     }
 
     public func ensureMonthLoaded(for monthDate: Date, force: Bool = false) async {
@@ -670,7 +678,7 @@ public final class HealthStore: ObservableObject {
         if loadedAnySource {
             archive.fetchedMonths.insert(monthKey)
             fetchedMonths = archive.fetchedMonths
-            historyStore.save(archive)
+            historyStore.enqueueSave(archive)
             self.snapshot = archive.toTodaySnapshot()
         }
     }
@@ -692,7 +700,7 @@ public final class HealthStore: ObservableObject {
             let detail = try await client.queryActivityDetail(activity: activity)
             activityDetails[activity.activityID] = detail
             archive.mergeActivityDetail(detail)
-            historyStore.save(archive)
+            historyStore.enqueueSave(archive)
             return detail
         } catch HTCError.unauthorized {
             authState = .expired401

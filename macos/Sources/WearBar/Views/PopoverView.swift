@@ -32,7 +32,7 @@ struct PopoverView: View {
                 }
 
                 if let snap = store.snapshot {
-                    sleepCard(snap.latestSleep)
+                    sleepCard(snap.sleepByDay[HealthFormat.dayKey(Date())])
                     recoveryGrid(snap)
                     compactMetricsStrip(snap)
                     if !snap.activities.isEmpty {
@@ -186,8 +186,9 @@ struct PopoverView: View {
 
     // MARK: - Sleep Card
 
-    private func sleepCard(_ sleep: SleepRecord?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func sleepCard(_ day: DailySleep?) -> some View {
+        let sleep = day?.night
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("昨晚睡眠", systemImage: "bed.double.fill")
                     .font(.caption.weight(.semibold))
@@ -224,38 +225,39 @@ struct PopoverView: View {
                 sleepStageBar(sleep)
 
                 HStack(spacing: 12) {
-                    stageLegend(color: Color(red: 0.37, green: 0.36, blue: 0.90), title: "深睡", minutes: sleep.deepSleepMinutes)
-                    stageLegend(color: Color(red: 0.04, green: 0.52, blue: 1.0), title: "浅睡", minutes: sleep.lightSleepMinutes)
-                    stageLegend(color: Color(red: 0.39, green: 0.82, blue: 1.0), title: "REM", minutes: sleep.dreamSleepMinutes)
+                    stageLegend(color: .indigo, title: "深睡", minutes: sleep.deepSleepMinutes)
+                    stageLegend(color: .blue, title: "浅睡", minutes: sleep.lightSleepMinutes)
+                    stageLegend(color: .cyan, title: "REM", minutes: sleep.dreamSleepMinutes)
                     Spacer()
                 }
             } else {
-                Text("暂无近期睡眠记录")
+                Text("暂无昨晚睡眠记录")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            if let day, !day.naps.isEmpty {
+                NapButton(day: day)
             }
         }
         .padding(12)
         .wearBarGlassCard(cornerRadius: 16)
     }
 
+    @ViewBuilder
     private func sleepStageBar(_ sleep: SleepRecord) -> some View {
-        let deep = Double(max(0, sleep.deepSleepMinutes ?? 0))
-        let light = Double(max(0, sleep.lightSleepMinutes ?? 0))
-        let rem = Double(max(0, sleep.dreamSleepMinutes ?? 0))
-        let total = max(1, deep + light + rem)
-
-        return GeometryReader { geo in
-            HStack(spacing: 2) {
-                Capsule().fill(Color(red: 0.37, green: 0.36, blue: 0.90))
-                    .frame(width: max(4, geo.size.width * (deep / total)))
-                Capsule().fill(Color(red: 0.04, green: 0.52, blue: 1.0))
-                    .frame(width: max(4, geo.size.width * (light / total)))
-                Capsule().fill(Color(red: 0.39, green: 0.82, blue: 1.0))
-                    .frame(maxWidth: .infinity)
+        if let deep = sleep.deepSleepMinutes, let light = sleep.lightSleepMinutes,
+           let rem = sleep.dreamSleepMinutes, deep + light + rem > 0 {
+            let total = CGFloat(deep + light + rem)
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    Color.indigo.frame(width: geo.size.width * CGFloat(deep) / total)
+                    Color.blue.frame(width: geo.size.width * CGFloat(light) / total)
+                    Color.cyan.frame(width: geo.size.width * CGFloat(rem) / total)
+                }
+                .clipShape(Capsule())
             }
+            .frame(height: 8)
         }
-        .frame(height: 8)
     }
 
     private func stageLegend(color: Color, title: String, minutes: Int?) -> some View {
