@@ -5,12 +5,14 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let config = AppConfig()
     lazy var store = HealthStore(config: config)
+    lazy var updateStore = UpdateStore(config: config)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Keep WearBar purely in the macOS menu bar without a Dock icon.
         NSApp.setActivationPolicy(.accessory)
         // The updated app may need to present a Keychain permission dialog.
         store.start()
+        updateStore.start()
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -23,10 +25,11 @@ struct WearBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     private var config: AppConfig { appDelegate.config }
     private var store: HealthStore { appDelegate.store }
+    private var updateStore: UpdateStore { appDelegate.updateStore }
 
     var body: some Scene {
         MenuBarExtra {
-            PopoverView(store: store, config: config)
+            PopoverView(store: store, config: config, updateStore: updateStore)
         } label: {
             MenuBarLabelView(store: store, config: config)
         }
@@ -39,7 +42,7 @@ struct WearBarApp: App {
         .defaultSize(width: 1160, height: 780)
 
         Window("WearBar 设置", id: "settings") {
-            SettingsView(store: store, config: config)
+            SettingsView(store: store, config: config, updateStore: updateStore)
         }
         .windowResizability(.contentSize)
 

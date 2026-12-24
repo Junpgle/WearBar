@@ -49,6 +49,9 @@ public final class AppConfig: ObservableObject {
         static let cdtUsername = "wearbar.cdtUsername"
         static let autoReloginEnabled = "wearbar.autoReloginEnabled"
         static let huaweiSessionCleared = "wearbar.huaweiSessionCleared"
+        static let autoCheckUpdatesEnabled = "wearbar.autoCheckUpdatesEnabled"
+        static let skippedUpdateVersion = "wearbar.skippedUpdateVersion"
+        static let lastUpdateCheckAt = "wearbar.lastUpdateCheckAt"
     }
 
     private let defaults: UserDefaults
@@ -89,6 +92,18 @@ public final class AppConfig: ObservableObject {
         didSet { defaults.set(autoReloginEnabled, forKey: Keys.autoReloginEnabled) }
     }
 
+    @Published public var autoCheckUpdatesEnabled: Bool {
+        didSet { defaults.set(autoCheckUpdatesEnabled, forKey: Keys.autoCheckUpdatesEnabled) }
+    }
+
+    @Published public var skippedUpdateVersion: String {
+        didSet { defaults.set(skippedUpdateVersion, forKey: Keys.skippedUpdateVersion) }
+    }
+
+    @Published public var lastUpdateCheckAt: Date? {
+        didSet { defaults.set(lastUpdateCheckAt, forKey: Keys.lastUpdateCheckAt) }
+    }
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.autoSyncEnabled = defaults.object(forKey: Keys.autoSyncEnabled) as? Bool ?? true
@@ -105,6 +120,9 @@ public final class AppConfig: ObservableObject {
         self.requireTouchIDOnOpen = defaults.bool(forKey: Keys.requireTouchIDOnOpen)
         self.cdtUsername = defaults.string(forKey: Keys.cdtUsername) ?? ""
         self.autoReloginEnabled = defaults.object(forKey: Keys.autoReloginEnabled) as? Bool ?? true
+        self.autoCheckUpdatesEnabled = defaults.object(forKey: Keys.autoCheckUpdatesEnabled) as? Bool ?? true
+        self.skippedUpdateVersion = defaults.string(forKey: Keys.skippedUpdateVersion) ?? ""
+        self.lastUpdateCheckAt = defaults.object(forKey: Keys.lastUpdateCheckAt) as? Date
     }
 
     public var displayUsername: String {

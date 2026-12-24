@@ -4,6 +4,7 @@ import SwiftUI
 struct PopoverView: View {
     @ObservedObject var store: HealthStore
     @ObservedObject var config: AppConfig
+    @ObservedObject var updateStore: UpdateStore
     @Environment(\.openWindow) private var openWindow
 
     private let cardShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -12,6 +13,10 @@ struct PopoverView: View {
         WearBarGlassGroup(spacing: 10) {
             VStack(alignment: .leading, spacing: 11) {
                 headerSection
+
+                if let release = updateStore.visibleUpdate {
+                    updateBanner(release)
+                }
 
                 if store.authState != .authenticated {
                     authBanner
@@ -149,6 +154,54 @@ struct PopoverView: View {
         case .idle:
             EmptyView()
         }
+    }
+
+    // MARK: - Update Banner
+
+    private func updateBanner(_ release: AppReleaseInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.blue)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("发现新版本 \(release.tagName)")
+                        .font(.caption.weight(.semibold))
+                    Text("当前 v\(updateStore.currentVersion)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            HStack(spacing: 8) {
+                Button("前往下载") {
+                    NSWorkspace.shared.open(release.preferredDownloadURL)
+                }
+                .controlSize(.small)
+                .wearBarGlassButton(prominent: true)
+                .buttonBorderShape(.capsule)
+
+                Button("更新说明") {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderless)
+                .font(.caption)
+
+                Spacer()
+
+                Button("忽略") {
+                    updateStore.skipCurrentUpdate()
+                }
+                .controlSize(.small)
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .wearBarGlassCard(cornerRadius: 14, tint: .blue.opacity(0.14))
     }
 
     // MARK: - Auth Banner

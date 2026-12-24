@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var store: HealthStore
     @ObservedObject var config: AppConfig
+    @ObservedObject var updateStore: UpdateStore
     @Environment(\.openWindow) private var openWindow
 
     @State private var emailInput: String = ""
@@ -33,6 +34,11 @@ struct SettingsView: View {
             displayTab
                 .tabItem {
                     Label("菜单栏", systemImage: "menubar.rectangle")
+                }
+
+            updateTab
+                .tabItem {
+                    Label("更新", systemImage: "arrow.down.circle")
                 }
         }
         .padding(16)
@@ -347,6 +353,122 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .onAppear {
             launchAtLoginEnabled = LaunchAtLoginManager.isEnabled
+        }
+    }
+
+    private var updateTab: some View {
+        Form {
+            Section("应用版本") {
+                LabeledContent("当前版本") {
+                    if let build = updateStore.currentBuild {
+                        Text("v\(updateStore.currentVersion) (Build \(build))")
+                            .monospacedDigit()
+                    } else {
+                        Text("v\(updateStore.currentVersion)")
+                            .monospacedDigit()
+                    }
+                }
+
+                LabeledContent("更新状态") {
+                    updateStatusView
+                }
+
+                if let lastCheck = config.lastUpdateCheckAt {
+                    LabeledContent("上次检查") {
+                        Text(lastCheck.formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack {
+                    Button(updateStore.isChecking ? "检查中…" : "立即检查更新") {
+                        Task { await updateStore.checkForUpdates(manual: true) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(updateStore.isChecking)
+
+                    Button("GitHub Releases") {
+                        NSWorkspace.shared.open(AppUpdateClient.releasesPageURL)
+                    }
+                }
+            }
+
+            Section("自动检查") {
+                Toggle("启动时与后台自动检查更新", isOn: $config.autoCheckUpdatesEnabled)
+                    .onChange(of: config.autoCheckUpdatesEnabled) { _, newValue in
+                        updateStore.setAutoCheckEnabled(newValue)
+                    }
+                Text("从 GitHub Releases 检查最新版本，下载安装包后可手动替换更新，不会自动修改本地文件。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let release = updateStore.availableRelease {
+                Section("发现新版本 \(release.tagName)") {
+                    if !release.notes.isEmpty {
+                        ScrollView {
+                            Text(release.notes)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .frame(maxHeight: 100)
+                    }
+
+                    HStack {
+                        Button("下载安装包") {
+                            NSWorkspace.shared.open(release.preferredDownloadURL)
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button("在 GitHub 查看") {
+                            NSWorkspace.shared.open(release.htmlURL)
+                        }
+
+                        Spacer()
+
+                        if config.skippedUpdateVersion == release.version {
+                            Button("取消忽略") {
+                                updateStore.clearSkippedUpdate()
+                            }
+                        } else {
+                            Button("忽略此版本") {
+                                updateStore.skipCurrentUpdate()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch updateStore.state {
+        case .idle:
+            Text("尚未检查")
+                .foregroundStyle(.secondary)
+        case .checking:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("正在检查…")
+                    .foregroundStyle(.secondary)
+            }
+        case .upToDate:
+            Label("已是最新版本", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        case .updateAvailable(let release):
+            Label("发现新版本 \(release.tagName)", systemImage: "arrow.down.circle.fill")
+                .foregroundStyle(.blue)
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.caption)
+                .multilineTextAlignment(.trailing)
         }
     }
 }
